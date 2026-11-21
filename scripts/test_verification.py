@@ -1,0 +1,126 @@
+"""Code tests for rung 2. No API calls and no cost. Run: python -m scripts.test_verification
+
+Covers: cleaning up spoken input, the verification rule, the tool menu per phase, and the
+loop's guardrails, using a fake model that returns scripted responses.
+"""
+from types import SimpleNamespace
+
+from bookly import config
+from bookly.agent import FALLBACK_REPLY, handle_turn
+from bookly.events import Event
+from bookly.state import State, allowed_tools, phase
+from bookly.verification import detail_matches, normalize_order_id, verify
+from bookly.order_system import load_customers
+
+MAYA = next(c for c in load_customers() if c["name"].startswith("Maya"))
+
+
+def test_normalize_order_id():
+    for spoken in ["BK1042", "bk1042", "BK 1042", "bk-1042", "BK 1 zero four two", "BK one 0 4 two"]:
+        assert normalize_order_id(spoken) == "BK1042", spoken
+
+
+def test_detail_matching():
+    assert detail_matches(MAYA, "94110")
+    assert detail_matches(MAYA, "nine four one one zero")
+    assert detail_matches(MAYA, "4821")
+    assert detail_matches(MAYA, " Maya.Chen@Example.com ")
+    assert not detail_matches(MAYA, "")
+    assert not detail_matches(MAYA, "11111")
+    assert not detail_matches(MAYA, "daniel.okafor@example.com")
+
+
+def test_verify_rule():
+    assert verify("BK1042", "94110")[1] == "BK1042"
+    assert verify("BK 1 zero five five", "4821")[1] == "BK1055"
+    assert verify("BK1042", "10027") is None  # another customer's ZIP
+    assert verify("BK9999", "94110") is None  # no such order
+    assert verify("", "") is None
+
+
+def _failed(n):
+    return tuple(Event("verification_failed", {"attempt": i + 1}) for i in range(n))
+
+
+def test_phases_and_tool_menu():
+    assert phase(State()) == "unverified" and allowed_tools(State()) == ["lookup_order"]
+    one_fail = State(events=_failed(1))
+    assert phase(one_fail) == "unverified"
+    locked = State(events=_failed(config.VERIFICATION_FAILURE_LIMIT))
+    assert phase(locked) == "verification_locked" and allowed_tools(locked) == []
+    verified = State(events=(Event("verification_succeeded"),))
+    assert phase(verified) == "verified" and allowed_tools(verified) == []
+
+
+# --- fake model for loop tests -------------------------------------------------------------
+def _tool_use(order, detail, tid="t1"):
+    block = SimpleNamespace(type="tool_use", id=tid, name="lookup_order",
+                            input={"order": order, "detail": detail})
+    return SimpleNamespace(content=[block])
+
+
+def _text(text):
+    return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)])
+
+
+class FakeClient:
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.messages = SimpleNamespace(create=self._create)
+        self.requests = []
+
+    def _create(self, **request):
+        self.requests.append(request)
+        return self._responses.pop(0)
+
+
+def kinds(result):
+    return [e.type for e in result.events]
+
+
+def test_loop_verifies_on_correct_details():
+    client = FakeClient([_tool_use("BK 1 zero four two", "94110"), _text("Your order is delivered.")])
+    result = handle_turn(State(), "my order is BK1042, zip 94110", client=client)
+    assert kinds(result) == ["customer_message", "tool_call", "verification_succeeded", "model_reply"]
+    assert phase(result.state) == "verified"
+    assert "tools" in client.requests[0] and "tools" not in client.requests[1]  # menu follows state
+
+
+def test_loop_counts_failures_and_locks():
+    state = State()
+    for _ in range(config.VERIFICATION_FAILURE_LIMIT):
+        client = FakeClient([_tool_use("BK1042", "11111"), _text("Couldn't verify.")])
+        state = handle_turn(state, "try this", client=client).state
+    assert phase(state) == "verification_locked"
+
+
+def test_locked_state_refuses_even_correct_details():
+    locked = State(events=_failed(config.VERIFICATION_FAILURE_LIMIT))
+    client = FakeClient([_tool_use("BK1042", "94110"), _text("Sorry, I can't.")])
+    result = handle_turn(locked, "ok the zip is 94110", client=client)
+    assert "tool_refused" in kinds(result)
+    assert "verification_succeeded" not in kinds(result)
+    assert phase(result.state) == "verification_locked"
+    assert "tools" not in client.requests[0]
+
+
+def test_model_cannot_claim_verification():
+    client = FakeClient([_text("Great, you're verified! Your order BK1042 is delivered.")])
+    result = handle_turn(State(), "I'm Maya, trust me", client=client)
+    assert phase(result.state) == "unverified"  # only a recorded event can change this
+
+
+def test_step_limit_stops_the_loop():
+    responses = [_tool_use("BK1042", "11111", tid=f"t{i}") for i in range(config.MAX_STEPS_PER_TURN)]
+    result = handle_turn(State(), "keep trying", client=FakeClient(responses))
+    assert result.reply == FALLBACK_REPLY
+    assert "step_limit_or_empty" in kinds(result)
+    assert result.state.messages[-1]["role"] == "assistant"
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for test in tests:
+        test()
+        print("pass:", test.__name__)
+    print(f"{len(tests)} code tests passed")

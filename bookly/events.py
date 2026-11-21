@@ -1,7 +1,14 @@
 """The event record: one plain entry per thing that happened.
 
-Later rungs add more event types (tool calls, refusals, handoffs). The customer
-panel and the team trace will both read this same list.
+The customer panel and the team trace will both read this same list.
+
+Event types so far:
+  customer_message, model_reply          every turn (model_reply carries timing in ms)
+  tool_call                              the model proposed a tool call
+  tool_refused                           code refused it (not on the current menu)
+  verification_succeeded / _failed       recorded by code; "verified" is derived from these
+  step_limit_or_empty                    the turn ended without a reply from the model
+Later rungs add more (handoffs, confirmations, refunds).
 """
 import time
 from dataclasses import dataclass, field

@@ -10,6 +10,8 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 MODEL = "claude-sonnet-5-5"  # the one model line; try claude-haiku-5-5 on the voice path later
 MAX_TOKENS = 500  # cap on the length of one reply
+MAX_STEPS_PER_TURN = 5  # most model calls code allows in one turn (an untested assumption)
+VERIFICATION_FAILURE_LIMIT = 2  # failed verification attempts before code locks lookups
 
 
 def get_api_key() -> str:

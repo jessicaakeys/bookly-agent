@@ -3,8 +3,9 @@
 Part 1 checks the mock data (no API call). Part 2 runs a two-turn conversation
 (one real API call per turn) to prove the agent remembers turn 1 in turn 2.
 """
-from bookly.agent import State, handle_turn, make_client
+from bookly.agent import handle_turn, make_client
 from bookly.order_system import load_customers
+from bookly.state import State
 
 
 def check_data() -> None:

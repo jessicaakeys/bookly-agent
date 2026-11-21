@@ -1,5 +1,6 @@
-"""Terminal wrapper: read a line, call handle_turn, print the reply. Run: python -m bookly.cli"""
-from bookly.agent import State, handle_turn, make_client
+"""Command Line Interface (Terminal wrapper): read a line, call handle_turn, print the reply. Run: python -m bookly.cli"""
+from bookly.agent import handle_turn, make_client
+from bookly.state import State
 
 
 def main() -> None:
