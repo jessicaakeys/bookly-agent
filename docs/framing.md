@@ -1,6 +1,6 @@
 # Bookly take-home: framing decisions (snapshot)
 
-Snapshot as of 2026-11-20. The assignment PDF is authoritative over everything here. The full reasoning lives in the Claude Doc "Bookly take-home: framing decisions" (https://claude.ai/artifact/R4DMyW8RCXP6UEV41nLFKE); if it disagrees with this file, the Claude Doc wins. Workflow diagram: https://claude.ai/artifact/UqMHj5t2LgC7vYioceyKJc. Update this file only when a decision changes.
+Snapshot as of 2026-11-21. The assignment PDF is authoritative over everything here. The full reasoning lives in the Claude Doc "Bookly take-home: framing decisions" (https://claude.ai/artifact/R4DMyW8RCXP6UEV41nLFKE); if it disagrees with this file, the Claude Doc wins. Workflow diagram: https://claude.ai/artifact/UqMHj5t2LgC7vYioceyKJc. Update this file only when a decision changes.
 
 ## Buyer and thesis
 - Buyer: VP of Customer Experience; approvers VP Engineering/Security and COO/CFO.
@@ -25,7 +25,7 @@ Snapshot as of 2026-11-20. The assignment PDF is authoritative over everything h
   - Closed: ends the loop
 - Tools: lookup_order(order, detail), check_return_eligibility(order, items), propose_return(order, items), search_policy(query) (keyword match over about 8 short sections; no match means no grounded answer, which is a handoff trigger), escalate_to_human(reason, want, next step). A code-only executor runs a confirmed action (idempotent per order; amount and destination come from the pending action). The model can never move money.
 - Verification: order number plus one of email, last four of card, or billing ZIP; no login. Scope is the customer's whole account, showing titles, statuses, and dates only. Refunds only to the original payment method. Production would use a signed-in session.
-- Confirmation: an event code records it. Two ways to produce it: a tap on screen, or a strict spoken bare affirmative (yes, confirm, go ahead) right after a templated read-back (voice only). One re-ask if unclear, then nothing runs and a human is offered. Low speech-recognition confidence counts as unclear. The pending action expires after the next unrelated turn. "Yes, but wait" does not confirm.
+- Confirmation: an event code records it. Two ways to produce it: a tap on screen, or a strict spoken bare affirmative (yes, confirm, go ahead) right after a templated read-back (voice only). The read-back ends with "Say confirm to go ahead, or tell me what to change," which steers customers to the phrases Chrome heard best; "yes" is still accepted. One re-ask if unclear, then nothing runs and a human is offered. Speech-recognition confidence is logged on every confirmation but never gates it (changed 2026-11-21 after the speech test: a bare "yes" scored 0.66, "confirm" and "go ahead" 0.81 to 0.93, and a dropped word still scored 0.92); no numeric threshold is invented. The protection is the exact-match rule plus the read-back with the exact amount. The pending action expires after the next unrelated turn. "Yes, but wait" does not confirm. Trade-off: strict matching sometimes re-asks, and the read-back adds about a second of speech.
 - Clarifying question: prompt-driven. The agent asks only when more than one order or item could match, and proposes directly when exactly one eligible match exists. When it asks, it says what it knows, what it can't tell, and why it needs the answer, using facts from state. Backstops: exact-amount confirmation, and evals (asks when it should, and does not ask when it shouldn't).
 - Way out: a person is always reachable and honored immediately. The agent says so up front and again when something goes wrong (not every turn). Code, not the model, matches plain requests (person, human, agent, representative, operator) and hands off immediately; softer requests go through escalate_to_human. A persistent "Talk to a person" control stays on screen. False matches are a safe failure that is measured. Handoff creates a ticket with who, what they want, what is verified, and what the agent did.
 
@@ -36,7 +36,15 @@ Snapshot as of 2026-11-20. The assignment PDF is authoritative over everything h
 
 ## Channel
 - Chat with the customer panel is the main demo; voice is a thin, removable wrapper.
-- Browser speech (cheapest), desktop Chrome. Push-to-talk is built first; hands-free is a half-duplex toggle (the mic closes while the agent speaks and reopens after; Chrome silence detection ends the turn; a tap stops speech and records "reply interrupted"). Headphones for the recorded demo. Run a 10-minute speech test first.
+- Browser speech (cheapest), desktop Chrome. Push-to-talk is built first; hands-free is a half-duplex toggle (the mic closes while the agent speaks and reopens after; Chrome silence detection ends the turn; a tap stops speech and records "reply interrupted"). Headphones for the recorded demo.
+- Speech test done 2026-11-21 (desktop Chrome on the demo machine, one machine and a handful of tries): passed, so voice stays in as rung 8. Findings:
+  - Chrome's default mode ends the turn at about a 1-second pause. A pause mid-sentence split "my order number is" from the digits, and digits read with half-second beats returned no transcript and no error. A one-breath "my order number is BK 1042" came back complete.
+  - Hold-open mode (mic stays open until the customer stops it) kept a 3-second pause and slow digits in one turn. Digits arrived as "BK 1 0 4 2" or "BK 1 zero four two", so code must strip spaces and convert number words before comparing.
+  - The hands-free loop reopened the mic by itself every round and never picked up the agent's own speech. The agent started speaking up to 150 ms before the mic-closed event, so the wrapper waits for that event.
+  - About 8 seconds of silence closes the mic with a "no-speech" error; the wrapper needs a prompt for that and for a mic that closes with no transcript.
+  - Cancelling speech reports an "interrupted" event, not a normal finish, so record "reply interrupted" from it.
+  - A reply of about 50 words took about 15 seconds to speak at the default speed, with a robotic default voice.
+  - Not tested: hold-open beyond about 18 seconds, the denied-microphone path, and headphones versus speakers.
 - Holding phrase only if a tool takes longer than about a second (assumption to tune). No invented latency targets; the prototype logs per-turn timing.
 
 ## Evals
@@ -54,7 +62,7 @@ Snapshot as of 2026-11-20. The assignment PDF is authoritative over everything h
 1. Thesis and buyer metrics. 2. Architecture: the model proposes, code decides and records. 3. Three key decisions. 4. How I know it works (eval numbers, filled Monday). 5. What I'd do differently in production (signed-in verification, payment-ledger refund total, streaming speech over a real phone line, voice-only vs voice-plus-screen test, healthcare tie-in).
 
 ## Build plan
-- Python, Anthropic API called directly (tool use, no framework). Minimal server plus one plain HTML/JS page. Policy as markdown, mock data as small JSON, evals as a plain script. Model name in one config line: start with claude-sonnet-5-5, try claude-haiku-5-5 on the voice path (availability and pricing unverified).
+- Python 3.12 in a venv (decided 2026-11-21: the current `anthropic` SDK needs Python 3.10 or newer; the system Python 3.9.6 is too old), Anthropic API called directly (tool use, no framework). Minimal server plus one plain HTML/JS page. Policy as markdown, mock data as small JSON, evals as a plain script. Model name in one config line: start with claude-sonnet-5-5, try claude-haiku-5-5 on the voice path (availability and pricing unverified).
 - Ladder, one rung at a time; rerun the scripted conversations and commit after each rung:
   1. Skeleton (one API call, plain chat loop, mock orders)
   2. Order status with verification
@@ -64,11 +72,13 @@ Snapshot as of 2026-11-20. The assignment PDF is authoritative over everything h
   6. Returns and refunds
   7. Customer panel
   8. Voice
-- Cut order if time runs short: voice first, then eval breadth (keep tests 2, 3, 4, 9, 10), then the full panel.
-- Time: Fri 9-1, Sat 9-1, Mon 12-1. My estimate is about 10 hours of work against about 9 available. Deadline is Monday Nov 23 EOD.
+- Cut order, an emergency fallback only (the plan is to build every rung): voice first, then eval breadth (keep tests 2, 3, 4, 9, 10), then the full panel.
+- Time: Fri 9-1, Sat 9-1, Mon 12-1, plus extra time planned for Sunday Nov 22. My estimate is about 10 hours of work against about 9 available before the Sunday time. Deadline is Monday Nov 23 EOD.
+- Mock data is a seeded JSON file (fixed, made-up customers and orders) so the demo and evals repeat exactly. The model never sees it directly; tools read it.
+- Rung 2 will add a small code-side normalizer for spoken order numbers (strip spaces, convert number words) per the speech test.
 
 ## Open items
-- Confirm the 30-day window and non-returnable items. Decide repo, recording, or both (lean both). Check the API cost of a full eval run. Open the Gartner, Emerald, and CUI sources before quoting any figure. Browser-speech 10-minute test result. Deck copy and README drafts are on hold.
+- Confirm the 30-day window and non-returnable items. Decide repo, recording, or both (lean both). Check the API cost of a full eval run. Open the Gartner, Emerald, and CUI sources before quoting any figure. Decide how voice handles digits (hold-open push-to-talk or typed on screen) and whether hands-free stays in scope; see the speech test findings under Channel. Deck copy and README drafts are on hold.
 
 ## Decagon
 - Facts come only from their public pages; internals are unknown. Say "the same idea in miniature, with the enforcement layer built by hand", never "unlike Decagon".
