@@ -1,5 +1,7 @@
 .env
+.venv
 .venv/
+.venv-old/
 __pycache__/
 *.pyc
 Claude outputs/

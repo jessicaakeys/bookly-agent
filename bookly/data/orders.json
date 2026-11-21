@@ -1,0 +1,78 @@
+{
+  "_note": "Fictional mock data: made-up people, books, prices and dates. Seeded so demos and evals repeat exactly.",
+  "customers": [
+    {
+      "name": "Maya Chen",
+      "email": "maya.chen@example.com",
+      "billing_zip": "94110",
+      "card_last4": "4821",
+      "refunded_total": 0.00,
+      "orders": [
+        {
+          "id": "BK1042",
+          "status": "delivered",
+          "placed": "2026-11-03",
+          "delivered": "2026-11-10",
+          "items": [
+            {"title": "The Salt Road", "format": "paperback", "price": 16.00},
+            {"title": "Quiet Harbor", "format": "paperback", "price": 14.50}
+          ]
+        },
+        {
+          "id": "BK1055",
+          "status": "in_transit",
+          "placed": "2026-11-17",
+          "delivered": null,
+          "items": [
+            {"title": "A Field Guide to Lichens", "format": "hardcover", "price": 29.00}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Daniel Okafor",
+      "email": "daniel.okafor@example.com",
+      "billing_zip": "10027",
+      "card_last4": "1093",
+      "refunded_total": 0.00,
+      "orders": [
+        {
+          "id": "BK2001",
+          "status": "delivered",
+          "placed": "2026-09-20",
+          "delivered": "2026-09-27",
+          "items": [
+            {"title": "Tidewater", "format": "paperback", "price": 15.00}
+          ]
+        },
+        {
+          "id": "BK2002",
+          "status": "delivered",
+          "placed": "2026-11-12",
+          "delivered": "2026-11-14",
+          "items": [
+            {"title": "The Long Count", "format": "ebook", "price": 9.99}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Priya Raman",
+      "email": "priya.raman@example.com",
+      "billing_zip": "60614",
+      "card_last4": "7735",
+      "refunded_total": 40.00,
+      "orders": [
+        {
+          "id": "BK3001",
+          "status": "delivered",
+          "placed": "2026-11-05",
+          "delivered": "2026-11-12",
+          "items": [
+            {"title": "Atlas of Small Islands", "format": "hardcover", "price": 32.00}
+          ]
+        }
+      ]
+    }
+  ]
+}
