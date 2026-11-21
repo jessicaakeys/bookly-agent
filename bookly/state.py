@@ -1,11 +1,9 @@
 """State, and the rules derived from it.
 
-The agent's phase (unverified, verified, locked) is worked out from the recorded events.
-The model's own words never change it.
+The agent's phase (unverified, verified, handoff, closed) is worked out from the recorded
+events. The model's own words never change it.
 """
 from dataclasses import dataclass
-
-from bookly import config
 
 
 @dataclass(frozen=True)
@@ -24,18 +22,21 @@ def failed_attempts(state: State) -> int:
 
 
 def phase(state: State) -> str:
+    if count_events(state, "conversation_closed") > 0:
+        return "closed"  # the closing message has been sent; nothing more happens
+    if count_events(state, "handoff_created") > 0:
+        return "handoff"  # passed to a person; the model writes one closing message
     if count_events(state, "verification_succeeded") > 0:
         return "verified"
-    if failed_attempts(state) >= config.VERIFICATION_FAILURE_LIMIT:
-        return "verification_locked"  # rung 4 turns this into a handoff
     return "unverified"
 
 
 # The tool menu per phase. Tools for later rungs are added to these lists as they are built.
 TOOLS_BY_PHASE = {
-    "unverified": ["lookup_order"],
-    "verified": [],
-    "verification_locked": [],
+    "unverified": ["search_policy", "lookup_order", "escalate_to_human"],
+    "verified": ["search_policy", "escalate_to_human"],
+    "handoff": [],
+    "closed": [],
 }
 
 

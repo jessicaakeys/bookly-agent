@@ -3,7 +3,7 @@
 The model only proposes a tool call. Code decides whether it is allowed (state.py),
 runs it here, and records what happened.
 """
-from bookly import config, verification
+from bookly import config, handoff, policy, verification
 from bookly.events import Event
 from bookly.order_system import account_summary
 from bookly.state import State, failed_attempts
@@ -28,7 +28,46 @@ LOOKUP_ORDER = {
     },
 }
 
-TOOL_DEFINITIONS = {"lookup_order": LOOKUP_ORDER}
+SEARCH_POLICY = {
+    "name": "search_policy",
+    "description": (
+        "Search Bookly's policy file. Call it for every question about policies or how-tos "
+        "(returns, refunds, shipping, password reset and similar). Needs no verification."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "The customer's question in a few words."},
+        },
+        "required": ["query"],
+    },
+}
+
+ESCALATE_TO_HUMAN = {
+    "name": "escalate_to_human",
+    "description": (
+        "Pass this conversation to a person on Bookly's team. Call it when the customer asks "
+        "for a person, accepts your offer of one, or is stuck or upset."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "reason": {"type": "string", "description": "Why you are handing off."},
+            "want": {
+                "type": "string",
+                "description": "What the customer wants, with the order and book if known.",
+            },
+            "next_step": {"type": "string", "description": "What the person should do first."},
+        },
+        "required": ["reason", "want", "next_step"],
+    },
+}
+
+TOOL_DEFINITIONS = {
+    "lookup_order": LOOKUP_ORDER,
+    "search_policy": SEARCH_POLICY,
+    "escalate_to_human": ESCALATE_TO_HUMAN,
+}
 
 
 def tool_definitions(names: list) -> list:
@@ -39,6 +78,10 @@ def run_tool(name: str, tool_input: dict, state: State):
     """Run an allowed tool. Returns (result for the model, events to record)."""
     if name == "lookup_order":
         return _lookup_order(tool_input, state)
+    if name == "search_policy":
+        return _search_policy(tool_input)
+    if name == "escalate_to_human":
+        return _escalate_to_human(tool_input, state)
     return {"ok": False, "message": "Unknown tool."}, []
 
 
@@ -63,3 +106,28 @@ def _lookup_order(tool_input: dict, state: State):
         "attempts_left": max(0, config.VERIFICATION_FAILURE_LIMIT - attempt),
     }
     return result, [event]
+
+
+def _search_policy(tool_input: dict):
+    query = str(tool_input.get("query", ""))
+    sections = policy.search(query)
+    if sections:
+        event = Event("policy_found", {"query": query, "sections": [s["title"] for s in sections]})
+        return {"ok": True, "sections": sections}, [event]
+    result = {
+        "ok": False,
+        "message": "No policy section matches. Tell the customer you don't have that "
+        "information and offer a person. Do not answer from your own knowledge.",
+    }
+    return result, [Event("policy_no_match", {"query": query})]
+
+
+def _escalate_to_human(tool_input: dict, state: State):
+    event = handoff.handoff_event(
+        state.events,
+        trigger="model_escalated",
+        reason=str(tool_input.get("reason", "")),
+        want=str(tool_input.get("want", "")),
+        next_step=str(tool_input.get("next_step", "")),
+    )
+    return {"ok": True, "message": "Handed off to a person."}, [event]

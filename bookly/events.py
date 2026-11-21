@@ -7,8 +7,13 @@ Event types so far:
   tool_call                              the model proposed a tool call
   tool_refused                           code refused it (not on the current menu)
   verification_succeeded / _failed       recorded by code; "verified" is derived from these
+  policy_found / policy_no_match         recorded by code when search_policy runs
+  handoff_created                        passed to a person; carries the ticket and the trigger
+                                         (customer_asked, model_escalated, verification_locked)
+  conversation_closed                    the closing message was sent; "closed" is derived from it
+  closed_reply                           a message arrived after closing; fixed line, no model call
   step_limit_or_empty                    the turn ended without a reply from the model
-Later rungs add more (handoffs, confirmations, refunds).
+Later rungs add more (confirmations, refunds).
 """
 import time
 from dataclasses import dataclass, field

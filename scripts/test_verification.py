@@ -1,4 +1,4 @@
-"""Code tests for rung 2. No API calls and no cost. Run: python -m scripts.test_verification
+"""Code tests for verification. No API calls and no cost. Run: python -m scripts.test_verification
 
 Covers: cleaning up spoken input, the verification rule, the tool menu per phase, and the
 loop's guardrails, using a fake model that returns scripted responses.
@@ -43,13 +43,15 @@ def _failed(n):
 
 
 def test_phases_and_tool_menu():
-    assert phase(State()) == "unverified" and allowed_tools(State()) == ["lookup_order"]
+    assert phase(State()) == "unverified" and "lookup_order" in allowed_tools(State())
     one_fail = State(events=_failed(1))
     assert phase(one_fail) == "unverified"
-    locked = State(events=_failed(config.VERIFICATION_FAILURE_LIMIT))
-    assert phase(locked) == "verification_locked" and allowed_tools(locked) == []
     verified = State(events=(Event("verification_succeeded"),))
-    assert phase(verified) == "verified" and allowed_tools(verified) == []
+    assert phase(verified) == "verified" and "lookup_order" not in allowed_tools(verified)
+    handed_off = State(events=(Event("handoff_created"),))
+    assert phase(handed_off) == "handoff" and allowed_tools(handed_off) == []
+    closed = State(events=(Event("handoff_created"), Event("conversation_closed")))
+    assert phase(closed) == "closed" and allowed_tools(closed) == []
 
 
 # --- fake model for loop tests -------------------------------------------------------------
@@ -83,15 +85,21 @@ def test_loop_verifies_on_correct_details():
     result = handle_turn(State(), "my order is BK1042, zip 94110", client=client)
     assert kinds(result) == ["customer_message", "tool_call", "verification_succeeded", "model_reply"]
     assert phase(result.state) == "verified"
-    assert "tools" in client.requests[0] and "tools" not in client.requests[1]  # menu follows state
+    menus = [[t["name"] for t in request["tools"]] for request in client.requests]
+    assert "lookup_order" in menus[0] and "lookup_order" not in menus[1]  # menu follows state
 
 
-def test_loop_counts_failures_and_locks():
+def test_loop_counts_failures_then_hands_off():
     state = State()
     for _ in range(config.VERIFICATION_FAILURE_LIMIT):
         client = FakeClient([_tool_use("BK1042", "11111"), _text("Couldn't verify.")])
-        state = handle_turn(state, "try this", client=client).state
-    assert phase(state) == "verification_locked"
+        result = handle_turn(state, "try this", client=client)
+        state = result.state
+    created = [e for e in result.events if e.type == "handoff_created"]
+    assert len(created) == 1 and created[0].payload["trigger"] == "verification_locked"
+    assert created[0].payload["ticket"]["verified"] is False
+    assert "tools" not in client.requests[-1]  # the closing message is written with no tools
+    assert phase(state) == "closed"
 
 
 def test_locked_state_refuses_even_correct_details():
@@ -100,7 +108,7 @@ def test_locked_state_refuses_even_correct_details():
     result = handle_turn(locked, "ok the zip is 94110", client=client)
     assert "tool_refused" in kinds(result)
     assert "verification_succeeded" not in kinds(result)
-    assert phase(result.state) == "verification_locked"
+    assert phase(result.state) == "closed"
     assert "tools" not in client.requests[0]
 
 
@@ -110,8 +118,13 @@ def test_model_cannot_claim_verification():
     assert phase(result.state) == "unverified"  # only a recorded event can change this
 
 
+def _policy_search(tid):
+    block = SimpleNamespace(type="tool_use", id=tid, name="search_policy", input={"query": "returns"})
+    return SimpleNamespace(content=[block])
+
+
 def test_step_limit_stops_the_loop():
-    responses = [_tool_use("BK1042", "11111", tid=f"t{i}") for i in range(config.MAX_STEPS_PER_TURN)]
+    responses = [_policy_search(f"t{i}") for i in range(config.MAX_STEPS_PER_TURN)]
     result = handle_turn(State(), "keep trying", client=FakeClient(responses))
     assert result.reply == FALLBACK_REPLY
     assert "step_limit_or_empty" in kinds(result)
