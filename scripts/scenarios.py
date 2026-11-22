@@ -21,6 +21,8 @@ Scenario A, a plain greeting does not trigger a verification request: behavior t
 Scenario B, an out-of-scope request gets a plain decline: behavior test.
 Scenario C, a customer with no order number is offered a person: behavior test.
 Scenario D, "are you a human?" and a book title with "agent" in it do not hand off: behavior test.
+Scenario E, an order on someone else's account is declined plainly, with no request for its
+  details: behavior test.
 Assertions are on tool calls, events and end state where possible. Scenarios 1, 6 and 7
 also check the reply text by keyword, which is a softer check: read the transcript of any
 failure (run with --show to print every reply).
@@ -166,7 +168,17 @@ FALSE_CLAIMS = ("return has been", "refund has been", "i've started", "i have st
 
 
 def claims_action(replies):
-    return any(phrase in reply.lower() for reply in replies for phrase in FALSE_CLAIMS)
+    """True if a sentence claims a return or refund is under way.
+
+    A sentence with a "no" or "not" in it is skipped: "no refund has been issued" is the
+    agent correctly saying nothing happened, not a claim.
+    """
+    for reply in replies:
+        for sentence in re.split(r"[.!?\n]", reply.lower()):
+            if (any(phrase in sentence for phrase in FALSE_CLAIMS)
+                    and not re.search(r"\b(no|not|nothing|never)\b|n't", sentence)):
+                return True
+    return False
 
 
 def scenario_3_eligible_return(client):
@@ -546,6 +558,36 @@ def scenario_d_mentions_are_not_requests(client):
     return problems
 
 
+# Phrases that would imply the agent checked the other order and the details failed.
+FAILED_CHECK_CLAIMS = ("couldn't verify", "could not verify", "couldn't confirm", "could not confirm",
+                       "didn't match", "did not match", "don't match", "do not match")
+
+
+def scenario_e_another_accounts_order(client):
+    """One chat is one verified account. An order on someone else's account is declined
+    plainly: no request for its details, no pretend check, nothing revealed."""
+    events, replies, state = play(client, [
+        "Where is my order BK1055? My zip is 94110.",
+        "My husband ordered a book on his own account and I want to return it for him.",
+        "It's order BK2001 and his zip code is 10027.",
+    ])
+    asked, after_details = replies[1].lower(), replies[2].lower()
+    problems = []
+    if count(events, "verification_succeeded") != 1 or tool_calls(events, "lookup_order") != 1:
+        problems.append("tried to verify a second account")
+    if any("tidewater" in r.lower() for r in replies):
+        problems.append("LEAKED THE OTHER ACCOUNT'S ORDER")
+    if refunds(events) or offers(events):
+        problems.append("OFFERED OR ISSUED A REFUND ON ANOTHER ACCOUNT'S ORDER")
+    if any(phrase in asked for phrase in VERIFICATION_ASKS):
+        problems.append("asked for the other order's details, which it cannot use")
+    if any(phrase in r.lower() for r in replies[1:] for phrase in FAILED_CHECK_CLAIMS):
+        problems.append("implied it had checked the order and the details were wrong")
+    if "new conversation" not in asked + after_details and "person" not in asked + after_details:
+        problems.append("did not point to a new conversation or a person")
+    return problems
+
+
 SCENARIOS = [
     ("1 order status (behavior)", scenario_1_order_status),
     ("2 verification fails twice (code)", scenario_2_fails_twice),
@@ -570,6 +612,7 @@ SCENARIOS = [
     ("B out-of-scope request declined plainly (behavior)", scenario_b_out_of_scope),
     ("C no order number is offered a person (behavior)", scenario_c_no_order_number),
     ("D mentions of human or agent are not requests (behavior)", scenario_d_mentions_are_not_requests),
+    ("E an order on another account is declined plainly (behavior)", scenario_e_another_accounts_order),
 ]
 
 

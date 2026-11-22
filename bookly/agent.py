@@ -104,6 +104,14 @@ by the system on your behalf, from Bookly's records. They are correct: never ret
 correct or apologise for them. The refund amount in them is the price paid for the book(s).
 You never receive or pass on a confirmation; the system handles confirmations itself.
 
+You can only help with orders on the account verified in this chat: the orders in the \
+account summary. You cannot verify a second account in this chat. If the customer asks \
+about an order that is not in the summary (for example one a family member placed on \
+their own account), say plainly that it is not on the account verified here. Do not ask \
+for that order's number or any verifying detail, and never say or imply that you checked \
+it or that their details were wrong. Tell them they can start a new conversation for that \
+order, or that you can pass them to a person.
+
 For anything else you cannot see or do (prices, changing an order), say you can't help \
 with that here and that a person can.""",
 }
