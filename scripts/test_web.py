@@ -4,6 +4,9 @@ Run: python -m scripts.test_web
 Uses Flask's built-in test browser (no real server is started) and the same fake model as
 scripts/test_verification.py.
 """
+import tempfile
+from pathlib import Path
+
 import anthropic
 
 from bookly import web
@@ -23,6 +26,7 @@ class DownClient(FakeClient):
 def _browser(responses):
     """A fresh pretend browser, with the fake model answering in place of the API."""
     web.conversations.clear()
+    web.uat_log.LOG_DIR = Path(tempfile.mkdtemp())  # test logs go to a throwaway folder
     web.client = FakeClient(responses)
     return web.app.test_client()
 
@@ -36,7 +40,19 @@ def test_typed_turn_returns_only_reply_and_closed():
     browser = _browser([_text("Hi! How can I help?")])
     data = browser.post("/api/turn", json={"conversation_id": None, "text": "hello"}).get_json()
     assert data["reply"] == "Hi! How can I help?" and data["closed"] is False
-    assert set(data) == {"conversation_id", "reply", "closed", "awaiting_confirmation"}  # no events, no ticket
+    # The page gets these five things and nothing else: no raw events, no ticket.
+    assert set(data) == {"conversation_id", "reply", "closed", "awaiting_confirmation", "panel"}
+    assert data["panel"] == {"account": {"found": False, "order": None}, "steps": [], "handoff": None}
+
+
+def test_every_event_is_written_to_the_log_file():
+    browser = _browser([_text("Hi! How can I help?")])
+    browser.post("/api/turn", json={"conversation_id": None, "text": "hello"})
+    files = list(web.uat_log.LOG_DIR.glob("*.log"))
+    assert len(files) == 1
+    lines = files[0].read_text().splitlines()
+    assert [line.split()[1] for line in lines] == ["customer_message", "model_reply"]
+    assert '"text": "hello"' in lines[0]
 
 
 def test_button_hands_off_without_asking_the_model():

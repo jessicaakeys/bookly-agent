@@ -9,16 +9,17 @@ Then open http://127.0.0.1:8000 in a browser. The server answers four kinds of r
 Each conversation's state is kept here on the server, in memory. The browser holds only a
 random conversation id. "Verified" is worked out from the recorded events, so the events
 must never be somewhere a customer could edit them. Restarting the server forgets every
-conversation.
+conversation. Every event is also written to a file in logs/ (see
+bookly/uat_log.py), which does survive a restart.
 """
 import secrets
 import threading
 
 from flask import Flask, jsonify, request
 
-from bookly import config
+from bookly import config, uat_log
 from bookly.agent import handle_turn
-from bookly.handoff import format_ticket
+from bookly.panel import customer_panel
 from bookly.state import State, phase
 
 HOST = "127.0.0.1"  # this machine only; nothing else on the network can reach it
@@ -69,25 +70,25 @@ def _run_turn(conversation_id, text, button):
         result = handle_turn(conversations[conversation_id], text, client=client, button=button)
         conversations[conversation_id] = result.state
 
-        for event in result.events:
-            if event.type == "handoff_created":
-                # What the team would receive. It is printed here in the server's terminal
-                # and is never sent to the customer's page.
-                print("\n" + format_ticket(event.payload["ticket"]) + "\n", flush=True)
+        # The full record goes to the test log, never to the customer's page.
+        uat_log.write(conversation_id, result.events)
 
-        # The customer's page gets the reply, whether the chat is closed, and whether to show
-        # the Confirm button. Nothing else.
+        # The customer's page gets the reply, whether the chat is closed, whether to show the
+        # Confirm button, and the panel: lines worded by code from an allow-list of events.
+        # Never the raw events and never the ticket.
         return jsonify(
             conversation_id=conversation_id,
             reply=result.reply,
             closed=phase(result.state) == "closed",
             awaiting_confirmation=phase(result.state) == "awaiting_confirmation",
+            panel=customer_panel(result.state.events),
         )
 
 
 def main() -> None:
     config.get_api_key()  # stop now, with a clear message, if the key is missing
     print(f"Bookly web chat: open http://{HOST}:{PORT} (Ctrl+C to stop)")
+    print(f"Each conversation is logged to a file in {uat_log.LOG_DIR}/")
     app.run(host=HOST, port=PORT)
 
 

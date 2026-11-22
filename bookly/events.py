@@ -1,6 +1,7 @@
 """The event record: one plain entry per thing that happened.
 
-The customer panel and the team trace will both read this same list.
+The customer panel (bookly/panel.py) and the test log (bookly/uat_log.py) both read this
+same list: the panel shows a chosen few lines, the log shows everything.
 
 Event types so far:
   customer_message, model_reply          every turn (model_reply carries timing in ms)

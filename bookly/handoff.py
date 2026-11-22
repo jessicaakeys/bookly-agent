@@ -106,7 +106,7 @@ def handoff_event(events, trigger: str, reason: str, want: str, next_step: str) 
 
 
 def format_ticket(ticket: dict) -> str:
-    """The ticket as plain text, for the terminal (the team view arrives in a later rung)."""
+    """The ticket as plain text, for the terminal chat."""
     lines = ["--- Ticket for the Bookly team ---"]
     lines.append(f"Customer: {ticket['customer']}")
     if ticket["verified"]:

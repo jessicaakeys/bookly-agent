@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <!-- The chat page. One file: the layout, the styling, and the script that talks to the
-     server in bookly/web.py. It holds no order data and no state except a conversation id. -->
+     server in bookly/web.py. It holds no state except a conversation id, and shows only what the server sends: the
+     reply and the customer panel. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -8,8 +9,39 @@
 <title>Bookly support</title>
 <style>
   body { margin: 0; font-family: -apple-system, "Segoe UI", sans-serif; background: #f4f1ec; color: #222; }
-  main { max-width: 640px; height: 100vh; margin: 0 auto; display: flex; flex-direction: column;
-         background: #fff; }
+  #layout { display: flex; justify-content: center; height: 100vh; }
+  main { flex: 1; max-width: 640px; display: flex; flex-direction: column; background: #fff; }
+  /* The customer panel: what Bookly has done, drawn from what the server sends. */
+  #panel { width: 280px; padding: 16px; border-left: 1px solid #ddd; background: #faf8f4;
+           overflow-y: auto; font-size: 14px; line-height: 1.4; }
+  #panel h2 { margin: 0 0 12px; font-size: 13px; color: #666; font-weight: 600; }
+  /* The account badge: grey with an empty circle until the account is found, then green
+     with a tick. */
+  #account { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+             border: 1px solid #ccc; border-radius: 10px; background: #fff; color: #666; }
+  #account .mark { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #bbb;
+                   display: flex; align-items: center; justify-content: center;
+                   font-size: 13px; color: #fff; flex: none; }
+  #account.found { border-color: #1d7a46; background: #eef7f1; color: #1d4d31; }
+  #account.found .mark { background: #1d7a46; border-color: #1d7a46; }
+  #account small { display: block; font-size: 12px; opacity: 0.8; }
+  #panel ul { margin: 12px 0 0; padding: 0; list-style: none; }
+  #panel li { padding: 3px 0 3px 20px; position: relative; }
+  #panel li::before { content: "\2713"; position: absolute; left: 0; color: #1d7a46; }
+  /* The handoff notice: shown while the customer waits for a person. The dot pulses. */
+  #handoff { margin-top: 16px; padding: 12px; border-radius: 10px; background: #fff4d6;
+             border: 1px solid #e0b84a; color: #5a4300; }
+  #handoff strong { display: flex; align-items: center; gap: 8px; }
+  #handoff .dot { width: 10px; height: 10px; border-radius: 50%; background: #d08a00;
+                  animation: pulse 1.2s ease-in-out infinite; flex: none; }
+  #handoff small { display: block; margin-top: 4px; font-size: 12px; }
+  @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); }
+                     50% { opacity: 0.3; transform: scale(0.7); } }
+  @media (max-width: 800px) {
+    #layout { flex-direction: column; height: auto; }
+    main { height: 75vh; flex: none; }
+    #panel { width: auto; border-left: 0; border-top: 1px solid #ddd; }
+  }
   header { display: flex; align-items: center; justify-content: space-between;
            padding: 12px 16px; border-bottom: 1px solid #ddd; }
   header h1 { margin: 0; font-size: 18px; }
@@ -31,6 +63,7 @@
 </style>
 </head>
 <body>
+<div id="layout">
 <main>
   <header>
     <h1>Bookly support</h1>
@@ -46,6 +79,19 @@
   </form>
   <footer><a href="/">Start a new conversation</a></footer>
 </main>
+<aside id="panel" aria-live="polite">
+  <h2>What Bookly has done</h2>
+  <div id="account">
+    <span class="mark" id="account-mark"></span>
+    <span><span id="account-label">Account not found yet</span><small id="account-order"></small></span>
+  </div>
+  <ul id="panel-steps"></ul>
+  <div id="handoff" hidden>
+    <strong><span class="dot"></span><span id="handoff-text"></span></strong>
+    <small>They have a summary of this chat, so you won't need to repeat yourself.</small>
+  </div>
+</aside>
+</div>
 
 <script>
   const messages = document.getElementById("messages");
@@ -84,6 +130,27 @@
     messages.scrollTop = messages.scrollHeight;
   }
 
+  // Redraw the panel from what the server sent. The server words every line from its own
+  // record of what happened; this page only displays them, as plain text.
+  function drawPanel(panel) {
+    const found = panel.account.found;
+    document.getElementById("account").className = found ? "found" : "";
+    document.getElementById("account-mark").textContent = found ? "\u2713" : "";
+    document.getElementById("account-label").textContent =
+      found ? "Account found" : "Account not found yet";
+    document.getElementById("account-order").textContent =
+      found ? "Order " + panel.account.order : "";
+    const list = document.getElementById("panel-steps");
+    list.replaceChildren();
+    for (const step of panel.steps) {
+      const item = document.createElement("li");
+      item.textContent = step;
+      list.appendChild(item);
+    }
+    document.getElementById("handoff").hidden = !panel.handoff;
+    document.getElementById("handoff-text").textContent = panel.handoff || "";
+  }
+
   // Nothing can be sent while a reply is on its way, or after the chat is closed.
   function setWaiting(waiting) {
     textBox.disabled = waiting || closed;
@@ -113,6 +180,7 @@
         conversationId = data.conversation_id;
         closed = data.closed;
         addLine("agent", data.reply);
+        drawPanel(data.panel);
         if (data.awaiting_confirmation) showConfirmButton();
       }
     } catch (error) {
