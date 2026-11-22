@@ -121,11 +121,16 @@ def _book_or_books(offer: dict) -> str:
     return "book" if len(offer["items"]) == 1 else "books"
 
 
-def read_back(offer: dict) -> str:
-    """The offer the customer sees. Fixed wording; the amount and card come from code."""
+def read_back(offer: dict, spoken: bool = False) -> str:
+    """The offer the customer sees. Fixed wording; the amount and card come from code.
+
+    In a voice conversation only the last sentence differs: it asks for the word "confirm",
+    which the speech test heard most reliably.
+    """
+    how = "Say confirm" if spoken else "Press Confirm or reply yes"
     return (f"I can refund {money(offer['amount_cents'])} for {_titles(offer['items'])} from "
-            f"order {offer['order']} to your {offer['destination']}. Press Confirm or reply "
-            "yes to go ahead, or tell me what to change.")
+            f"order {offer['order']} to your {offer['destination']}. {how} to go ahead, or "
+            "tell me what to change.")
 
 
 def receipt(offer: dict) -> str:

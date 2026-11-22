@@ -9,6 +9,11 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 MODEL = "claude-sonnet-5-5"  # the one model line; try claude-haiku-5-5 on the voice path later
+VOICE_MODEL = MODEL  # the model for voice conversations; same as chat unless changed here
+# The optional better voice (see bookly/speech.py). The voice is one of Deepgram's "Aura 2"
+# voices; change this one line to try another.
+SPEECH_VOICE = "aura-2-thalia-en"
+SPEECH_TIMEOUT_SECONDS = 10  # give up and use the browser's voice (an untested assumption)
 MAX_TOKENS = 500  # cap on the length of one reply
 MAX_STEPS_PER_TURN = 5  # most model calls code allows in one turn (an untested assumption)
 VERIFICATION_FAILURE_LIMIT = 2  # failed verification attempts before code locks lookups
@@ -30,3 +35,9 @@ def get_api_key() -> str:
             "ANTHROPIC_API_KEY is missing. Copy .env.example to .env and put your key in it."
         )
     return key
+
+
+def get_speech_key():
+    """The Deepgram key, or None. Optional: without it the browser's own voice is used."""
+    key = os.environ.get("DEEPGRAM_API_KEY")
+    return key if key and key != "your-key-here" else None

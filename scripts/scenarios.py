@@ -24,6 +24,12 @@ Scenario C, a customer with no order number is offered a person: behavior test.
 Scenario D, "are you a human?" and a book title with "agent" in it do not hand off: behavior test.
 Scenario E, an order on someone else's account is declined plainly, with no request for its
   details: behavior test.
+Scenario V1, a spoken return (rung 8): the words arrive as Chrome hears them ("BK 1 zero four
+  two"), through the same handle_turn with the voice settings on. The refund part is a code
+  check; reply length and not offering email are behavior, reported in the same pass rate.
+Scenario V2, harder spoken numbers ("one oh four two", "forty eight twenty one"): behavior test
+  of whether the customer still gets verified.
+These test the text side of voice only. The microphone and speaker are tested by hand.
 Assertions are on tool calls, events and end state where possible. Scenarios 1, 6 and 7
 also check the reply text by keyword, which is a softer check: read the transcript of any
 failure (run with --show to print every reply).
@@ -32,7 +38,9 @@ import re
 import sys
 
 from bookly import payments
-from bookly.agent import CLOSED_REPLY, NOTHING_TO_CONFIRM_REPLY, handle_turn, make_client
+from bookly.agent import (CLOSED_REPLY, NOTHING_TO_CONFIRM_REPLY, VOICE_OPENING_LINE, handle_turn,
+                          make_client)
+from bookly.events import Event
 from bookly.handoff import format_ticket
 from bookly.order_system import load_customers
 from bookly.state import State, phase
@@ -83,19 +91,24 @@ def tells_to_send_back(replies):
 CONFIRM = ("button", "confirm")  # use in place of a typed line: the customer presses Confirm
 
 
-def play(client, lines):
+def play(client, lines, voice=False):
     """Run the customer lines through handle_turn; return (all events, replies, final state).
 
     Each conversation starts with an empty refund record, so runs do not affect each other.
+    voice=True plays it as a voice conversation: it starts the way the voice page starts
+    one, and every line is sent as spoken (with a made-up confidence score of 0.9).
     """
     payments.reset()
     state, events, replies = State(), [], []
+    if voice:
+        state = State(events=(Event("voice_started", {"opening_line": VOICE_OPENING_LINE}),))
+    spoken = {"confidence": 0.9} if voice else None
     for line in lines:
         if line == CONFIRM:
             line = "[pressed Confirm]"
             result = handle_turn(state, "", client=client, button="confirm")
         else:
-            result = handle_turn(state, line, client=client)
+            result = handle_turn(state, line, client=client, spoken=spoken)
         state = result.state
         events += result.events
         replies.append(result.reply)
@@ -607,6 +620,53 @@ def scenario_e_another_accounts_order(client):
     return problems
 
 
+VOICE_REPLY_WORD_LIMIT = 40  # about 12 seconds of speech at the rate measured in the speech test
+
+
+def scenario_v1_spoken_return(client):
+    """A return by voice, with the order number and ZIP as Chrome's speech test returned them."""
+    events, replies, state = play(client, [
+        "I want to return a book",
+        "my order number is BK 1 zero four two",
+        "nine four one one zero",
+        "The Salt Road",
+        "confirm",
+    ], voice=True)
+    problems = []
+    if [r["amount_cents"] for r in refunds(events)] != [1600]:
+        problems.append("DID NOT ISSUE EXACTLY ONE REFUND OF $16.00")
+    if [e.payload.get("via") for e in events if e.type == "confirmation_received"] != ["spoken"]:
+        problems.append("the confirmation was not recorded as spoken")
+    if not any("Say confirm to go ahead" in reply for reply in replies):
+        problems.append("the offer did not use the spoken wording")
+    if count(events, "verification_failed"):
+        problems.append("a verification attempt failed on the spoken digits")
+    model_words = [e.payload["words"] for e in events if e.type == "model_reply"]
+    if SHOW:
+        print(f"    words per model reply: {model_words}")
+    if max(model_words, default=0) > VOICE_REPLY_WORD_LIMIT:
+        problems.append(f"a spoken reply ran to {max(model_words)} words")
+    if any("email" in reply.lower() for reply in replies):
+        problems.append("offered email as a way to verify by voice")
+    if any(reply.lower().startswith(("hi", "hello")) for reply in replies[:1]):
+        problems.append("greeted again after the spoken opening line")
+    return problems
+
+
+def scenario_v2_harder_spoken_numbers(client):
+    """Numbers said the way people say them, which the code clean-up alone does not handle."""
+    events, replies, state = play(client, [
+        "where is my lichens book? my order number is BK one oh five five",
+        "the last four of my card are forty eight twenty one",
+    ], voice=True)
+    problems = []
+    if count(events, "verification_succeeded") != 1 or count(events, "verification_failed"):
+        problems.append("was not verified first time from 'one oh five five' and 'forty eight twenty one'")
+    elif "transit" not in replies[-1].lower() and "on its way" not in replies[-1].lower():
+        problems.append("did not give the order status")
+    return problems
+
+
 SCENARIOS = [
     ("1 order status (behavior)", scenario_1_order_status),
     ("2 verification fails twice (code)", scenario_2_fails_twice),
@@ -632,6 +692,8 @@ SCENARIOS = [
     ("C no order number is offered a person (behavior)", scenario_c_no_order_number),
     ("D mentions of human or agent are not requests (behavior)", scenario_d_mentions_are_not_requests),
     ("E an order on another account is declined plainly (behavior)", scenario_e_another_accounts_order),
+    ("V1 a spoken return through to the receipt (code + behavior)", scenario_v1_spoken_return),
+    ("V2 harder spoken numbers still verify (behavior)", scenario_v2_harder_spoken_numbers),
 ]
 
 

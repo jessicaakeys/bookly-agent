@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<!-- The voice page (rung 8). The same conversation as the chat page, with a microphone and
+     a speaker added. The browser does two jobs only: it turns the customer's speech into
+     text (Chrome's built-in speech recognition) and reads the reply aloud (the browser's
+     built-in voices). Every rule lives on the server in bookly/web.py and bookly/agent.py;
+     what this page sends is text, and it is handled exactly like a typed message.
+     This page is separate from the chat page (index.html) so voice can be removed without
+     touching chat. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bookly support (voice)</title>
+<style>
+  body { margin: 0; font-family: -apple-system, "Segoe UI", sans-serif; background: #f4f1ec; color: #222; }
+  #layout { display: flex; justify-content: center; height: 100vh; }
+  main { flex: 1; max-width: 640px; display: flex; flex-direction: column; background: #fff; }
+  #panel { width: 280px; padding: 16px; border-left: 1px solid #ddd; background: #faf8f4;
+           overflow-y: auto; font-size: 14px; line-height: 1.4; }
+  #panel h2 { margin: 0 0 12px; font-size: 13px; color: #666; font-weight: 600; }
+  #account { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+             border: 1px solid #ccc; border-radius: 10px; background: #fff; color: #666; }
+  #account .mark { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #bbb;
+                   display: flex; align-items: center; justify-content: center;
+                   font-size: 13px; color: #fff; flex: none; }
+  #account.found { border-color: #1d7a46; background: #eef7f1; color: #1d4d31; }
+  #account.found .mark { background: #1d7a46; border-color: #1d7a46; }
+  #account small { display: block; font-size: 12px; opacity: 0.8; }
+  #panel ul { margin: 12px 0 0; padding: 0; list-style: none; }
+  #panel li { padding: 3px 0 3px 20px; position: relative; }
+  #panel li::before { content: "\2713"; position: absolute; left: 0; color: #1d7a46; }
+  #handoff { margin-top: 16px; padding: 12px; border-radius: 10px; background: #fff4d6;
+             border: 1px solid #e0b84a; color: #5a4300; }
+  #handoff strong { display: flex; align-items: center; gap: 8px; }
+  #handoff .dot { width: 10px; height: 10px; border-radius: 50%; background: #d08a00;
+                  animation: pulse 1.2s ease-in-out infinite; flex: none; }
+  #handoff small { display: block; margin-top: 4px; font-size: 12px; }
+  @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); }
+                     50% { opacity: 0.3; transform: scale(0.7); } }
+  @media (max-width: 800px) {
+    #layout { flex-direction: column; height: auto; }
+    main { height: 75vh; flex: none; }
+    #panel { width: auto; border-left: 0; border-top: 1px solid #ddd; }
+  }
+  header { display: flex; align-items: center; justify-content: space-between;
+           padding: 12px 16px; border-bottom: 1px solid #ddd; }
+  header h1 { margin: 0; font-size: 18px; }
+  #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column;
+              gap: 10px; }
+  .message { max-width: 80%; padding: 10px 14px; border-radius: 14px; line-height: 1.4;
+             white-space: pre-wrap; }
+  .customer { align-self: flex-end; background: #1f4e79; color: #fff; }
+  .hearing { opacity: 0.6; }  /* words still being heard, before the button is released */
+  .agent { align-self: flex-start; background: #eef1f4; }
+  .note { align-self: center; color: #666; font-size: 13px; text-align: center; }
+  input { flex: 1; padding: 10px; font-size: 15px; border: 1px solid #bbb; border-radius: 8px; }
+  button { padding: 10px 14px; font-size: 15px; border-radius: 8px; border: 1px solid #1f4e79;
+           background: #1f4e79; color: #fff; cursor: pointer; }
+  #person { background: #fff; color: #1f4e79; }
+  #confirm { align-self: flex-start; background: #1d7a46; border-color: #1d7a46; }
+  button:disabled, input:disabled { opacity: 0.5; cursor: default; }
+  /* The voice controls: one big button to start, then one big button to hold while talking. */
+  #voice { padding: 12px 16px; border-top: 1px solid #ddd; display: flex; gap: 8px; }
+  #start, #talk { flex: 1; padding: 16px; font-size: 17px; user-select: none; touch-action: none; }
+  #talk.listening { background: #b3261e; border-color: #b3261e; }
+  form { display: flex; gap: 8px; padding: 0 16px 10px; }
+  footer { padding: 0 16px 10px; font-size: 13px; display: flex; gap: 12px; align-items: center;
+           flex-wrap: wrap; color: #666; }
+  footer select { font-size: 13px; max-width: 220px; }
+</style>
+</head>
+<body>
+<div id="layout">
+<main>
+  <header>
+    <h1>Bookly support</h1>
+    <!-- The way out: always on screen, handled by code on the server, never by the model. -->
+    <button id="person" type="button" disabled>Talk to a person</button>
+  </header>
+  <div id="messages" aria-live="polite">
+    <div class="note">You'll be talking with Bookly's AI assistant. Press Start to begin.</div>
+  </div>
+  <div id="voice">
+    <button id="start" type="button">Start</button>
+    <button id="talk" type="button" hidden>Hold to talk</button>
+  </div>
+  <!-- A typed message works here too, in case the microphone mishears. -->
+  <form id="form">
+    <input id="text" autocomplete="off" placeholder="Or type your message" disabled>
+    <button id="send" type="submit" disabled>Send</button>
+  </form>
+  <footer>
+    <a href="/voice">Start a new conversation</a>
+    <a href="/">Use chat without voice</a>
+    <label><span id="voice-label">Voice</span> <select id="voices"></select></label>
+  </footer>
+</main>
+<aside id="panel" aria-live="polite">
+  <h2>What Bookly has done</h2>
+  <div id="account">
+    <span class="mark" id="account-mark"></span>
+    <span><span id="account-label">Account not found yet</span><small id="account-order"></small></span>
+  </div>
+  <ul id="panel-steps"></ul>
+  <div id="handoff" hidden>
+    <strong><span class="dot"></span><span id="handoff-text"></span></strong>
+    <small>They have a summary of this chat, so you won't need to repeat yourself.</small>
+  </div>
+</aside>
+</div>
+
+<script>
+  const messages = document.getElementById("messages");
+  const form = document.getElementById("form");
+  const textBox = document.getElementById("text");
+  const sendButton = document.getElementById("send");
+  const personButton = document.getElementById("person");
+  const startButton = document.getElementById("start");
+  const talkButton = document.getElementById("talk");
+  const voicePicker = document.getElementById("voices");
+
+  let conversationId = null;  // given by the server when Start is pressed
+  let closed = false;         // true once the conversation is with a person
+  let waiting = false;        // true while a reply is on its way from the server
+  let confirmButton = null;   // the Confirm button under a refund offer, while one is open
+
+  // ---- The same page plumbing as the chat page -------------------------------------------
+
+  // Add one line to the message list. textContent shows the words as plain text, so
+  // nothing said by a customer or written by the model can run as code in the page.
+  function addLine(kind, text) {
+    const line = document.createElement("div");
+    line.className = kind === "note" ? "note" : "message " + kind;
+    line.textContent = text;
+    messages.appendChild(line);
+    messages.scrollTop = messages.scrollHeight;
+    return line;
+  }
+
+  function showConfirmButton() {
+    confirmButton = document.createElement("button");
+    confirmButton.id = "confirm";
+    confirmButton.type = "button";
+    confirmButton.textContent = "Confirm";
+    confirmButton.addEventListener("click", () => {
+      addLine("note", "You pressed Confirm.");
+      send("/api/confirm", {});
+    });
+    messages.appendChild(confirmButton);
+    messages.scrollTop = messages.scrollHeight;
+  }
+
+  function drawPanel(panel) {
+    const found = panel.account.found;
+    document.getElementById("account").className = found ? "found" : "";
+    document.getElementById("account-mark").textContent = found ? "✓" : "";
+    document.getElementById("account-label").textContent =
+      found ? "Account found" : "Account not found yet";
+    document.getElementById("account-order").textContent =
+      found ? "Order " + panel.account.order : "";
+    const list = document.getElementById("panel-steps");
+    list.replaceChildren();
+    for (const step of panel.steps) {
+      const item = document.createElement("li");
+      item.textContent = step;
+      list.appendChild(item);
+    }
+    document.getElementById("handoff").hidden = !panel.handoff;
+    document.getElementById("handoff-text").textContent = panel.handoff || "";
+  }
+
+  // Nothing can be sent before Start, while a reply is on its way, or after the chat closes.
+  function updateControls() {
+    const off = waiting || closed || conversationId === null;
+    textBox.disabled = off;
+    sendButton.disabled = off;
+    personButton.disabled = off;
+    talkButton.disabled = off || !Recognition;
+    if (closed) {
+      textBox.placeholder = "This conversation is with a person on our team.";
+      talkButton.textContent = "This conversation is with a person";
+    }
+  }
+
+  // Send one request to the server, show the reply, and read it aloud.
+  async function send(address, body) {
+    stopSpeaking();  // a new turn cuts off whatever is still being read aloud
+    if (confirmButton) { confirmButton.remove(); confirmButton = null; }  // one offer, one press
+    waiting = true;
+    updateControls();
+    const thinking = addLine("note", "One moment…");
+    holdingTimer = setTimeout(sayHoldingPhrase, HOLD_AFTER_MS);  // only if the reply is slow
+    try {
+      const response = await fetch(address, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversation_id: conversationId, ...body }),
+      });
+      const data = await response.json();
+      clearTimeout(holdingTimer);
+      thinking.remove();
+      if (!response.ok) {
+        addLine("note", data.error || "Something went wrong. Please try again.");
+      } else {
+        closed = data.closed;
+        addLine("agent", data.reply);
+        drawPanel(data.panel);
+        if (data.awaiting_confirmation) showConfirmButton();
+        // If a holding phrase is being said, let it finish before the reply starts.
+        const number = speechNumber;
+        holdingFinished.then(() => { if (number === speechNumber) speak(data.reply); });
+      }
+    } catch (error) {
+      clearTimeout(holdingTimer);
+      thinking.remove();
+      addLine("note", "Something went wrong. Please try again.");
+    }
+    waiting = false;
+    updateControls();
+  }
+
+  // Tell the server about something only the browser can know. It is written into the
+  // conversation's record; nothing else depends on it, so a failure here is ignored.
+  function report(type, reason, ms) {
+    if (conversationId === null) return;
+    fetch("/api/voice/event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation_id: conversationId, type: type, reason: reason, ms: ms }),
+    }).catch(() => {});
+  }
+
+  // ---- Speaking: the browser reads replies aloud ------------------------------------------
+
+  // The voices on offer come from the computer and the browser, and differ by machine. The
+  // picker lists the English ones. The choice is remembered in this browser only.
+  let voices = [];
+  const PREFERRED_VOICE = "Evan (Enhanced)";  // a free download in macOS's voice settings
+
+  function loadVoices() {
+    // Only ordinary speaking voices: Chrome's own Google voices, any higher-quality system
+    // voice that has been downloaded, and three plain system ones. A Mac also ships joke
+    // voices (bells, whispers, robots); those are left out.
+    const ordinary = /^Google (US|UK) English|premium|enhanced|^(Samantha|Daniel|Karen)\b/i;
+    voices = speechSynthesis.getVoices()
+      .filter((v) => v.lang.startsWith("en") && ordinary.test(v.name));
+    if (!voices.length) return;  // Chrome fills the list a moment after the page loads
+    const saved = localStorage.getItem("bookly-voice");
+    // First choice: the one picked before. Then the voice chosen for the demo, if this
+    // computer has it. Then any other higher-quality voice that is installed, then Chrome's
+    // own "Google US English", then whatever the browser uses by default.
+    const best =
+      voices.find((v) => v.name === saved) ||
+      voices.find((v) => v.name.startsWith(PREFERRED_VOICE)) ||
+      voices.find((v) => /premium|enhanced/i.test(v.name) && v.lang === "en-US") ||
+      voices.find((v) => /premium|enhanced/i.test(v.name)) ||
+      voices.find((v) => v.name === "Google US English") ||
+      voices.find((v) => v.default) ||
+      voices[0];
+    voicePicker.replaceChildren();
+    for (const voice of voices) {
+      const option = document.createElement("option");
+      option.value = voice.name;
+      option.textContent = voice.name;
+      option.selected = voice === best;
+      voicePicker.appendChild(option);
+    }
+  }
+  loadVoices();
+  speechSynthesis.addEventListener("voiceschanged", loadVoices);
+
+  voicePicker.addEventListener("change", () => {
+    localStorage.setItem("bookly-voice", voicePicker.value);
+    speakWithBrowser("This is how I sound.");  // a sample, so voices can be compared by ear
+  });
+
+  // Wording for the ear only; the text on screen is not changed. An order number such as
+  // BK1042 is read letter by letter and digit by digit, not as "one thousand and forty-two".
+  function forSpeech(text) {
+    return text.replace(/\b([A-Z]{2})(\d{3,})\b/g,
+      (match, letters, digits) => letters.split("").join(" ") + " " + digits.split("").join(" "));
+  }
+
+  // Read a reply aloud, one sentence at a time (some Chrome voices stop partway through a
+  // long passage). A full stop inside "$16.00" does not end a sentence: only one followed
+  // by a space does.
+  function speakWithBrowser(text) {
+    const chosen = voices.find((v) => v.name === voicePicker.value);
+    for (const sentence of forSpeech(text).split(/(?<=[.!?])\s+/)) {
+      const utterance = new SpeechSynthesisUtterance(sentence);
+      if (chosen) utterance.voice = chosen;
+      utterance.rate = 1.05;  // slightly faster than the default; tuned by ear
+      speechSynthesis.speak(utterance);
+    }
+  }
+
+  // The better voice (optional). If the server has a speech service set up, the page plays
+  // the server's audio of its latest reply, starting as soon as the first of it arrives. If
+  // there is no such service, or no audio comes, the browser's own voice reads the reply.
+  let betterVoice = false;  // set from the server's answer when Start is pressed
+  let recording = null;     // the audio being played, if any
+  let speechNumber = 0;     // goes up with every reply, so an old reply is never spoken late
+
+  function speak(text) {
+    if (!betterVoice) return speakWithBrowser(text);
+    const mine = ++speechNumber;
+    // Only the conversation id is sent: the server speaks its own record of the reply.
+    const address = "/api/voice/speech?conversation_id=" +
+                    encodeURIComponent(conversationId) + "&n=" + mine;
+    const audio = new Audio();
+    recording = audio;
+    const useBrowserVoice = () => {
+      if (mine !== speechNumber || recording !== audio) return;  // moved on, or already done
+      if (audio.currentTime > 0) return;  // part of it was heard: don't say it all again
+      recording = null;
+      speakWithBrowser(text);
+    };
+    // Timing only: how long after the reply arrived the customer started to hear it.
+    const askedAt = Date.now();
+    audio.addEventListener("playing", () => report("reply_started", undefined, Date.now() - askedAt),
+                           { once: true });
+
+    // Play the audio piece by piece as it arrives. Simply pointing the player at the address
+    // also works, but Chrome then waits two to three seconds to collect audio before it
+    // starts (measured in the test log). Feeding it the pieces ourselves starts it sooner.
+    if (!window.MediaSource || !MediaSource.isTypeSupported("audio/mpeg")) {
+      audio.src = address;  // the simple way, for a browser that can't be fed pieces
+      audio.addEventListener("error", useBrowserVoice);
+      audio.play().catch(useBrowserVoice);
+      return;
+    }
+    const feed = new MediaSource();
+    audio.src = URL.createObjectURL(feed);
+    feed.addEventListener("sourceopen", async () => {
+      try {
+        const response = await fetch(address);
+        if (response.status !== 200) return useBrowserVoice();  // the server sent no audio
+        const buffer = feed.addSourceBuffer("audio/mpeg");
+        const reader = response.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (mine !== speechNumber) { reader.cancel(); return; }  // the customer moved on
+          buffer.appendBuffer(value);
+          await new Promise((resolve) => buffer.addEventListener("updateend", resolve, { once: true }));
+        }
+        if (feed.readyState === "open") feed.endOfStream();
+      } catch (error) {
+        useBrowserVoice();
+      }
+    }, { once: true });
+    audio.play().catch(useBrowserVoice);
+  }
+
+  // Holding phrases. When a reply takes longer than HOLD_AFTER_MS, the page says a short
+  // filler ("One moment.") so the customer is not left in silence. The wording is a fixed
+  // list from the server, used in turn so the same one is not heard twice running. It does
+  // not make the reply any faster; the reply starts once the filler has finished.
+  const HOLD_AFTER_MS = 1500;  // an assumption, tuned by ear
+  let holdingPhrases = [];     // the fixed wording, from the server
+  let holdingAudio = [];       // the same phrases as audio in the better voice, kept ready
+  let nextHolding = 0;
+  let holdingTimer = null;
+  let holdingPlayer = null;
+  let holdingFinished = Promise.resolve();  // settles when the filler has been said
+
+  function loadHoldingPhrases(phrases) {
+    holdingPhrases = phrases || [];
+    nextHolding = Math.floor(Math.random() * holdingPhrases.length);  // a different start each time
+    if (!betterVoice) return;
+    holdingPhrases.forEach(async (phrase, i) => {
+      try {
+        const response = await fetch("/api/voice/phrase?n=" + i);
+        if (response.status === 200) holdingAudio[i] = await response.blob();
+      } catch (error) { /* this phrase is simply not used */ }
+    });
+  }
+
+  function sayHoldingPhrase() {
+    if (!holdingPhrases.length) return;
+    const i = nextHolding;
+    nextHolding = (nextHolding + 1) % holdingPhrases.length;
+    if (!betterVoice) {
+      report("holding_phrase");
+      speakWithBrowser(holdingPhrases[i]);  // the browser voice says the reply after it, in order
+    } else if (holdingAudio[i]) {
+      report("holding_phrase");
+      const player = new Audio(URL.createObjectURL(holdingAudio[i]));
+      holdingPlayer = player;
+      holdingFinished = new Promise((resolve) => {
+        for (const ending of ["ended", "pause", "error"]) player.addEventListener(ending, resolve);
+        player.play().catch(resolve);
+      });
+    }
+  }
+
+  // Stop reading aloud. Returns true if a reply was cut off.
+  function stopSpeaking() {
+    const playing = recording !== null && !recording.ended;
+    const wasSpeaking = playing || speechSynthesis.speaking || speechSynthesis.pending;
+    speechNumber++;
+    clearTimeout(holdingTimer);
+    if (holdingPlayer) { holdingPlayer.pause(); holdingPlayer = null; }
+    if (recording) { recording.pause(); recording = null; }
+    speechSynthesis.cancel();
+    return wasSpeaking;
+  }
+
+  // ---- Listening: hold the button, talk, release -------------------------------------------
+
+  // The customer decides when their turn ends, by letting go. Chrome's own "you paused, so
+  // you must be done" rule split an order number from its digits in the speech test, so it
+  // is not used: the microphone stays open for as long as the button is held.
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const TALK_LABEL = "Hold to talk";
+  let recognizer = null;
+  let listening = false;   // the microphone is open
+  let heardFinal = [];     // pieces Chrome has settled on, each with its confidence score
+  let hearingLine = null;  // the bubble that shows the words as they are heard
+  let releasedAt = 0;      // when the customer finished, to time how long Chrome takes after that
+  let listenError = null;  // Chrome's own word for why listening failed, if it did
+
+  if (Recognition) {
+    recognizer = new Recognition();
+    recognizer.lang = "en-US";
+    recognizer.continuous = true;      // keep listening through pauses
+    recognizer.interimResults = true;  // show words while they are still being heard
+
+    recognizer.onresult = (event) => {
+      heardFinal = [];
+      let soFar = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const result = event.results[i];
+        soFar += result[0].transcript;
+        if (result.isFinal) {
+          heardFinal.push({ text: result[0].transcript, confidence: result[0].confidence });
+        }
+      }
+      if (hearingLine) hearingLine.textContent = soFar.trim() || "…";
+    };
+
+    recognizer.onerror = (event) => { listenError = event.error; };
+
+    // The microphone has closed: because the button was released, or because Chrome closed
+    // it by itself (for example after a long silence). Send what was heard, if anything.
+    recognizer.onend = () => {
+      listening = false;
+      talkButton.classList.remove("listening");
+      talkButton.textContent = TALK_LABEL;
+      const text = heardFinal.map((piece) => piece.text).join(" ").replace(/\s+/g, " ").trim();
+      if (hearingLine) { hearingLine.remove(); hearingLine = null; }
+      const why = listenError;
+      listenError = null;
+      // Timing only: how long Chrome took to hand over the words after the customer finished.
+      const heardMs = releasedAt ? Date.now() - releasedAt : null;
+      releasedAt = 0;
+      if (why === "not-allowed" || why === "service-not-allowed" || why === "audio-capture") {
+        report("mic_blocked", why);
+        addLine("note", "Chrome can't use the microphone. Allow it for this page (the icon in " +
+                        "the address bar) and for Chrome in the computer's privacy settings, " +
+                        "or type your message below.");
+      } else if (!text && why === "network") {
+        report("no_speech", why);
+        addLine("note", "Chrome couldn't reach its speech service. Check the internet " +
+                        "connection, or type your message below.");
+      } else if (!text) {
+        report("no_speech", why);
+        addLine("note", "I didn't catch that. Keep the button held down while you speak, " +
+                        "then let go.");
+      } else {
+        // The lowest score of the pieces heard. The server writes it down and never uses it.
+        const scores = heardFinal.map((piece) => piece.confidence).filter((n) => n > 0);
+        addLine("customer", text);
+        send("/api/voice/turn", {
+          text: text,
+          confidence: scores.length ? Math.min(...scores) : null,
+          heard_ms: heardMs,
+        });
+      }
+    };
+  }
+
+  function startListening() {
+    if (listening || talkButton.disabled) return;
+    if (stopSpeaking()) report("reply_interrupted");  // the customer talked over the reply
+    heardFinal = [];
+    releasedAt = 0;
+    listening = true;
+    talkButton.classList.add("listening");
+    talkButton.textContent = "Listening… let go when you're done";
+    hearingLine = addLine("customer hearing", "…");
+    recognizer.start();
+  }
+
+  function stopListening() {
+    if (!listening) return;
+    if (!releasedAt) releasedAt = Date.now();
+    recognizer.stop();  // Chrome settles the last words, then onend runs
+  }
+
+  // Hold to talk: the microphone is open only while the button (or the space bar) is held.
+  function press() { startListening(); }
+  function release() { stopListening(); }
+
+  talkButton.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    talkButton.setPointerCapture(event.pointerId);  // a release anywhere still counts
+    press();
+  });
+  talkButton.addEventListener("pointerup", release);
+  talkButton.addEventListener("pointercancel", release);
+
+  // The space bar works like the button, except while the customer is typing or using the
+  // voice list: there, a space is just a space.
+  function typing() {
+    return ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.code !== "Space" || event.repeat || typing()) return;
+    event.preventDefault();
+    press();
+  });
+  document.addEventListener("keyup", (event) => {
+    if (event.code !== "Space") return;
+    if (listening) { event.preventDefault(); release(); }  // letting go always closes the mic
+  });
+
+  // ---- Start, typing, and the person button ------------------------------------------------
+
+  // Start asks the server to begin a voice conversation. The server replies with the fixed
+  // opening line, worded by code, and the browser speaks it. (Browsers only allow a page to
+  // speak after the visitor has pressed something, which is why there is a Start button.)
+  startButton.addEventListener("click", async () => {
+    startButton.disabled = true;
+    try {
+      const response = await fetch("/api/voice/start", { method: "POST" });
+      const data = await response.json();
+      conversationId = data.conversation_id;
+      startButton.hidden = true;
+      talkButton.hidden = false;
+      betterVoice = data.better_voice;
+      if (betterVoice) document.getElementById("voice-label").textContent = "Backup voice";
+      loadHoldingPhrases(data.holding_phrases);
+      addLine("agent", data.opening_line);
+      speak(data.opening_line);
+      if (!Recognition) {
+        addLine("note", "This browser can't listen. Use desktop Chrome, or type below.");
+      } else {
+        addLine("note", "Hold the button (or the space bar) while you speak, then let go.");
+      }
+    } catch (error) {
+      startButton.disabled = false;
+      addLine("note", "Something went wrong. Please try again.");
+    }
+    updateControls();
+  });
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = textBox.value.trim();
+    if (!text) return;
+    textBox.value = "";
+    addLine("customer", text);
+    send("/api/turn", { text: text });  // a typed message, recorded as typed
+  });
+
+  personButton.addEventListener("click", () => {
+    addLine("note", "You asked to talk to a person.");
+    send("/api/person", {});
+  });
+</script>
+</body>
+</html>

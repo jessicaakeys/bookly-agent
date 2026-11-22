@@ -23,6 +23,11 @@ def failed_attempts(state: State) -> int:
     return count_events(state, "verification_failed")
 
 
+def is_voice(state: State) -> bool:
+    """True if this conversation was started on the voice page (a recorded fact)."""
+    return count_events(state, "voice_started") > 0
+
+
 def phase(state: State) -> str:
     if count_events(state, "conversation_closed") > 0:
         return "closed"  # the closing message has been sent; nothing more happens

@@ -29,6 +29,22 @@ Event types so far:
   closed_reply                           a message arrived after closing; fixed line, no model call
   step_limit_or_empty                    the turn ended without a reply from the model
   model_error                            the model could not be reached; code sent a fixed reply
+
+Voice (rung 8). A spoken customer_message also carries spoken: true and the browser's
+confidence score; a spoken confirmation_received carries via: "spoken" and the score. The
+score is recorded and never used to decide anything.
+  voice_started                          a conversation began on the voice page; carries the
+                                         fixed opening line that code had the browser speak
+  reply_interrupted                      the customer cut off a spoken reply (browser-reported)
+  no_speech                              the microphone was opened but nothing was heard
+  mic_blocked                            the browser was refused the microphone
+  holding_phrase                         the page filled a long wait with a fixed holding phrase
+  reply_started                          timing only: how long after a reply arrived the customer
+                                         began to hear it (a spoken customer_message also carries
+                                         heard_ms: Chrome's wait before handing over the words)
+  speech_generated                       the optional speech service made audio of a reply
+                                         (carries the voice, the wait for the first audio, the length)
+  speech_fallback                        the speech service failed; the browser's voice was used
 """
 import time
 from dataclasses import dataclass, field

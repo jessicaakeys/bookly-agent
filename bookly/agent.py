@@ -1,6 +1,7 @@
 """The single entry point: handle one customer turn.
 
-Terminal, web and voice are all thin wrappers around handle_turn. Inside one turn there is a
+Terminal, web and voice are all thin wrappers around handle_turn. A spoken message takes
+the same path as a typed one; voice changes only some wording (see VOICE_NOTE). Inside one turn there is a
 small loop: the model proposes a step (a tool call or a reply), code allows or refuses it,
 code runs the tool and records the event, and the result goes back to the model. The loop
 ends when the model gives a reply, or when code hits the step limit.
@@ -23,7 +24,7 @@ import anthropic
 
 from bookly import config, handoff, payments, returns
 from bookly.events import Event
-from bookly.state import State, allowed_tools, failed_attempts, phase
+from bookly.state import State, allowed_tools, failed_attempts, is_voice, phase
 from bookly.tools import run_tool, tool_definitions
 
 IDENTITY = """You are Bookly's customer support assistant for an online bookstore.
@@ -129,6 +130,26 @@ confirmation was received; do not say otherwise. First answer what the customer 
 in words. Then: if they clearly still want the refund, call propose_return again so the \
 system shows a fresh offer to confirm; if you can't tell, ask whether they still want it."""
 
+# Voice (rung 8). Code has the browser speak this line when a voice conversation starts:
+# the same words every time, so the way to a person never depends on the model.
+VOICE_OPENING_LINE = ("Hi, this is Bookly's AI assistant. You can ask for a person at any "
+                      "time. How can I help?")
+
+# Short fillers the voice page says, in turn, when a reply is taking a while. Fixed wording,
+# chosen by code. None of them claims that anything is being done or has been found.
+HOLDING_PHRASES = ("One moment.", "Just a second.", "Bear with me.", "Give me a moment.")
+
+# Added to the prompt in a voice conversation only.
+VOICE_NOTE = """This conversation is spoken: your reply is read aloud to the customer, and their \
+messages are speech turned into text, so expect small mis-hearings. The customer has \
+already heard this opening line: \"""" + VOICE_OPENING_LINE + """\" Do not greet them again and do not \
+repeat it.
+Keep every reply to one or two short sentences, and ask for one thing at a time. No lists.
+To verify, ask for the order number, then for EITHER the billing ZIP code OR the last four \
+digits of the card, said one digit at a time. Do not offer the email as an option: spoken \
+email addresses can't be checked here. If the customer offers an email, ask for the ZIP \
+code or the last four digits instead."""
+
 HANDOFF_PROMPT = IDENTITY + """
 
 This conversation has just been passed to a person on Bookly's team. Reason: {reason}
@@ -175,6 +196,8 @@ def build_system_prompt(state: State) -> str:
     prompt = BASE_PROMPT + "\n\n" + PHASE_PROMPTS[phase(state)]
     if returns.offer_just_cancelled(state.events):
         prompt += "\n\n" + OFFER_CANCELLED_NOTE
+    if is_voice(state):
+        prompt += "\n\n" + VOICE_NOTE
     return prompt
 
 
@@ -184,13 +207,16 @@ def _block_to_dict(block) -> dict:
     return {"type": "text", "text": block.text}
 
 
-def _run_confirmed_refund(offer: dict, events, new_events: list, via: str) -> str:
+def _run_confirmed_refund(offer: dict, events, new_events: list, via: str,
+                          heard: dict = None) -> str:
     """The code-only step that issues a confirmed refund. Returns the words for the customer.
 
     Everything it uses comes from the recorded offer and the recorded verification: the
     order, the amount and the card. Nothing comes from the model.
     """
-    new_events.append(Event("confirmation_received", {"via": via, "order": offer["order"]}))
+    # heard is the speech score of a spoken confirmation: written down, never a condition.
+    new_events.append(
+        Event("confirmation_received", {"via": via, "order": offer["order"], **(heard or {})}))
     customer = returns.verified_customer(events)
     outcome = payments.issue_refund(customer, offer["order"], offer["amount_cents"])
     if not outcome["ok"]:
@@ -201,13 +227,24 @@ def _run_confirmed_refund(offer: dict, events, new_events: list, via: str) -> st
     return returns.receipt(offer)
 
 
-def handle_turn(state: State, user_text: str, client=None, button: str = None) -> TurnResult:
+def handle_turn(state: State, user_text: str, client=None, button: str = None,
+                spoken: dict = None) -> TurnResult:
     """Take the state plus one customer message; return the reply, the events, the new state.
 
     button is None for a typed message, "person" for the "Talk to a person" button, or
     "confirm" for the "Confirm" button. A press is recorded as its own event, not as words
     the customer said.
+
+    spoken is None for a typed message. For a spoken one it is {"confidence": a number or
+    None}: the browser's score for how sure it was of the words. Code records the score and
+    never acts on it; a spoken message goes through exactly the same rules as a typed one.
     """
+    heard = None
+    if spoken is not None:
+        heard = {"confidence": spoken.get("confidence")}
+        if "heard_ms" in spoken:
+            heard["heard_ms"] = spoken["heard_ms"]  # timing only, recorded for the log
+    voice = is_voice(state)  # started on the voice page; decided by a recorded event
     if button == "person":
         user_text = PERSON_BUTTON_TEXT
         new_events = [Event("person_button_pressed", {})]
@@ -215,7 +252,8 @@ def handle_turn(state: State, user_text: str, client=None, button: str = None) -
         user_text = CONFIRM_BUTTON_TEXT
         new_events = [Event("confirm_button_pressed", {})]
     else:
-        new_events = [Event("customer_message", {"text": user_text})]
+        said = {"spoken": True, **heard} if heard else {}
+        new_events = [Event("customer_message", {"text": user_text, **said})]
     messages = list(state.messages) + [{"role": "user", "content": user_text}]
 
     def current() -> State:
@@ -235,8 +273,9 @@ def handle_turn(state: State, user_text: str, client=None, button: str = None) -
     offer = returns.pending_offer(state.events)
     typed_confirmation = button is None and returns.is_exact_confirmation(user_text)
     if offer and (button == "confirm" or typed_confirmation):
-        via = "button" if button == "confirm" else "typed"
-        return code_reply(_run_confirmed_refund(offer, state.events, new_events, via))
+        via = "button" if button == "confirm" else ("spoken" if heard else "typed")
+        return code_reply(_run_confirmed_refund(
+            offer, state.events, new_events, via, heard if via == "spoken" else None))
     if button == "confirm":
         # A stale or repeated press: there is no offer, so nothing runs.
         new_events.append(Event("confirm_without_offer", {}))
@@ -248,6 +287,11 @@ def handle_turn(state: State, user_text: str, client=None, button: str = None) -
 
     client = client or make_client()
     turn_started = time.time()
+    model = config.VOICE_MODEL if voice else config.MODEL
+
+    def length(text: str) -> dict:
+        """In a voice conversation, record how many words were spoken: length is time."""
+        return {"words": len(text.split())} if voice else {}
 
     if button == "person" or handoff.is_plain_request_for_person(user_text):
         # Way out: code hears a plain request for a person (typed, or the button) and hands
@@ -276,7 +320,7 @@ def handle_turn(state: State, user_text: str, client=None, button: str = None) -
             ))
         allowed = allowed_tools(current())
         request = {
-            "model": config.MODEL,
+            "model": model,
             "max_tokens": config.MAX_TOKENS,
             "system": build_system_prompt(current()),
             "messages": messages,
@@ -309,9 +353,10 @@ def handle_turn(state: State, user_text: str, client=None, button: str = None) -
                     "model_reply",
                     {
                         "text": reply,
-                        "model": config.MODEL,
+                        "model": model,
                         "ms": call_ms,
                         "turn_ms": round((time.time() - turn_started) * 1000),
+                        **length(reply),
                     },
                 )
             )
@@ -338,10 +383,11 @@ def handle_turn(state: State, user_text: str, client=None, button: str = None) -
         if phase(current()) == "awaiting_confirmation":
             # propose_return recorded an offer. Code words it, so the amount, the books and
             # the card in front of the customer are exactly what a confirmation will run.
-            reply = returns.read_back(returns.pending_offer(current().events))
+            reply = returns.read_back(returns.pending_offer(current().events), spoken=voice)
             new_events.append(Event(
                 "read_back",
-                {"text": reply, "turn_ms": round((time.time() - turn_started) * 1000)}))
+                {"text": reply, "turn_ms": round((time.time() - turn_started) * 1000),
+                 **length(reply)}))
             messages.append({"role": "assistant", "content": reply})
             break
 
