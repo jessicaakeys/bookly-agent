@@ -1,9 +1,11 @@
 """State, and the rules derived from it.
 
-The agent's phase (unverified, verified, handoff, closed) is worked out from the recorded
-events. The model's own words never change it.
+The agent's phase (unverified, verified, awaiting confirmation, handoff, closed) is worked
+out from the recorded events. The model's own words never change it.
 """
 from dataclasses import dataclass
+
+from bookly.returns import pending_offer
 
 
 @dataclass(frozen=True)
@@ -26,15 +28,19 @@ def phase(state: State) -> str:
         return "closed"  # the closing message has been sent; nothing more happens
     if count_events(state, "handoff_created") > 0:
         return "handoff"  # passed to a person; the model writes one closing message
+    if pending_offer(state.events) is not None:
+        return "awaiting_confirmation"  # a refund offer is waiting for the customer's yes
     if count_events(state, "verification_succeeded") > 0:
         return "verified"
     return "unverified"
 
 
-# The tool menu per phase. Tools for later rungs are added to these lists as they are built.
+# The tool menu per phase. There is no refund tool on any menu: only code issues refunds.
 TOOLS_BY_PHASE = {
     "unverified": ["search_policy", "lookup_order", "escalate_to_human"],
-    "verified": ["search_policy", "escalate_to_human"],
+    "verified": ["search_policy", "check_return_eligibility", "propose_return",
+                 "escalate_to_human"],
+    "awaiting_confirmation": [],
     "handoff": [],
     "closed": [],
 }

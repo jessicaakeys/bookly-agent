@@ -25,6 +25,7 @@
   button { padding: 10px 14px; font-size: 15px; border-radius: 8px; border: 1px solid #1f4e79;
            background: #1f4e79; color: #fff; cursor: pointer; }
   #person { background: #fff; color: #1f4e79; }
+  #confirm { align-self: flex-start; background: #1d7a46; border-color: #1d7a46; }
   button:disabled, input:disabled { opacity: 0.5; cursor: default; }
   footer { padding: 0 16px 10px; font-size: 13px; }
 </style>
@@ -55,6 +56,7 @@
 
   let conversationId = null;  // given by the server with the first reply
   let closed = false;         // true once the conversation is with a person
+  let confirmButton = null;   // the Confirm button under a refund offer, while one is open
 
   // Add one line to the message list. textContent shows the words as plain text, so
   // nothing typed by a customer or written by the model can run as code in the page.
@@ -67,6 +69,21 @@
     return line;
   }
 
+  // Show a Confirm button under a refund offer. The server decides whether an offer is
+  // open; a press that arrives too late simply does nothing there.
+  function showConfirmButton() {
+    confirmButton = document.createElement("button");
+    confirmButton.id = "confirm";
+    confirmButton.type = "button";
+    confirmButton.textContent = "Confirm";
+    confirmButton.addEventListener("click", () => {
+      addLine("note", "You pressed Confirm.");
+      send("/api/confirm", {});
+    });
+    messages.appendChild(confirmButton);
+    messages.scrollTop = messages.scrollHeight;
+  }
+
   // Nothing can be sent while a reply is on its way, or after the chat is closed.
   function setWaiting(waiting) {
     textBox.disabled = waiting || closed;
@@ -77,8 +94,9 @@
   }
 
   // Send one request to the server and show the reply. address is "/api/turn" for a typed
-  // message or "/api/person" for the button.
+  // message, "/api/person" or "/api/confirm" for a button.
   async function send(address, body) {
+    if (confirmButton) { confirmButton.remove(); confirmButton = null; }  // one offer, one press
     setWaiting(true);
     const thinking = addLine("note", "Bookly is typing…");
     try {
@@ -95,6 +113,7 @@
         conversationId = data.conversation_id;
         closed = data.closed;
         addLine("agent", data.reply);
+        if (data.awaiting_confirmation) showConfirmButton();
       }
     } catch (error) {
       // The server could not be reached, or sent something that was not a reply.

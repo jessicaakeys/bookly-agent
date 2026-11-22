@@ -1,9 +1,10 @@
 """Web wrapper: a small server for the chat page. Run: python -m bookly.web
 
-Then open http://127.0.0.1:8000 in a browser. The server does three things:
+Then open http://127.0.0.1:8000 in a browser. The server answers four kinds of request:
   GET  /            send the chat page
   POST /api/turn    take one typed customer message, call handle_turn, send back the reply
   POST /api/person  the "Talk to a person" button; same path, with no typed message
+  POST /api/confirm the "Confirm" button under a refund offer; same path again
 
 Each conversation's state is kept here on the server, in memory. The browser holds only a
 random conversation id. "Verified" is worked out from the recorded events, so the events
@@ -40,16 +41,22 @@ def turn():
     text = str(data.get("text") or "").strip()
     if not text:
         return jsonify(error="Please type a message."), 400
-    return _run_turn(data.get("conversation_id"), text, pressed_person_button=False)
+    return _run_turn(data.get("conversation_id"), text, button=None)
 
 
 @app.post("/api/person")
 def person():
     data = request.get_json(silent=True) or {}
-    return _run_turn(data.get("conversation_id"), "", pressed_person_button=True)
+    return _run_turn(data.get("conversation_id"), "", button="person")
 
 
-def _run_turn(conversation_id, text, pressed_person_button):
+@app.post("/api/confirm")
+def confirm():
+    data = request.get_json(silent=True) or {}
+    return _run_turn(data.get("conversation_id"), "", button="confirm")
+
+
+def _run_turn(conversation_id, text, button):
     with one_turn_at_a_time:
         if conversation_id is None:
             # The first message of a conversation: the server makes up the id.
@@ -59,10 +66,7 @@ def _run_turn(conversation_id, text, pressed_person_button):
             # An id the server does not know, for example after a restart.
             return jsonify(error="This conversation has expired. Please start a new one."), 404
 
-        result = handle_turn(
-            conversations[conversation_id], text, client=client,
-            pressed_person_button=pressed_person_button,
-        )
+        result = handle_turn(conversations[conversation_id], text, client=client, button=button)
         conversations[conversation_id] = result.state
 
         for event in result.events:
@@ -71,11 +75,13 @@ def _run_turn(conversation_id, text, pressed_person_button):
                 # and is never sent to the customer's page.
                 print("\n" + format_ticket(event.payload["ticket"]) + "\n", flush=True)
 
-        # The customer's page gets the reply and whether the chat is closed. Nothing else.
+        # The customer's page gets the reply, whether the chat is closed, and whether to show
+        # the Confirm button. Nothing else.
         return jsonify(
             conversation_id=conversation_id,
             reply=result.reply,
             closed=phase(result.state) == "closed",
+            awaiting_confirmation=phase(result.state) == "awaiting_confirmation",
         )
 
 

@@ -5,10 +5,15 @@ small loop: the model proposes a step (a tool call or a reply), code allows or r
 code runs the tool and records the event, and the result goes back to the model. The loop
 ends when the model gives a reply, or when code hits the step limit.
 
-A handoff (passing the conversation to a person) can start three ways: the customer plainly
+A handoff (passing the conversation to a person) can start four ways: the customer plainly
 asks (in words, or by pressing the "Talk to a person" button), the model calls
-escalate_to_human, or verification fails too many times. After any of them the model has no
-tools and writes one closing message, then the conversation is closed.
+escalate_to_human, verification fails too many times, or a refund would go over the limit.
+After any of them the model has no tools and writes one closing message, then the
+conversation is closed.
+
+Refunds: the model can only propose a return. Code checks the rules, words the offer, and
+waits. The refund is issued by code, and only when a confirmation (the Confirm button, or a
+message that is exactly "yes", "confirm" or "go ahead") arrives straight after the offer.
 """
 import json
 import time
@@ -16,7 +21,7 @@ from dataclasses import dataclass, field
 
 import anthropic
 
-from bookly import config, handoff
+from bookly import config, handoff, payments, returns
 from bookly.events import Event
 from bookly.state import State, allowed_tools, failed_attempts, phase
 from bookly.tools import run_tool, tool_definitions
@@ -45,9 +50,9 @@ What you can do:
 password reset and similar), but ONLY from what search_policy returns. Call search_policy \
 for every such question; it needs no verification. If it finds nothing, say you don't have \
 that information and offer a person. Never answer a policy question from your own knowledge.
-- Work out exactly which book a customer wants to return. You cannot complete a return or \
-refund in this chat yet, but a return request is still a reason to verify the customer and \
-settle which book they mean.
+- Help a verified customer return a book for a refund. You settle which book; the system \
+checks the rules, works out the amount, and asks the customer to confirm. A return request \
+is a reason to verify the customer.
 - Pass the conversation to a person with escalate_to_human.
 
 If the customer asks for anything else, say plainly, in a sentence or two, that you can't \
@@ -82,14 +87,31 @@ which book and order you understood.
 - If more than one book could match, do not guess. Ask ONE question that says what you \
 know (the order and the books that could match), what you can't tell, and why you need \
 the answer.
-Once the book is settled, say plainly that you can't complete returns in this chat yet, \
-and offer to pass the return to a person. If they accept, call escalate_to_human and name \
-the book and the order in what the customer wants. Never say or imply that a return or \
-refund has been started.
+Once the book is settled, call propose_return with the order and the exact title. Do not \
+ask "shall I go ahead?" first: the system shows the customer the exact offer and asks them \
+to confirm. If the customer only asks WHETHER a book can be returned, call \
+check_return_eligibility and answer from its result.
+If a result says the return is not eligible, explain why in plain words using only the \
+result, and offer a person. Do not offer exceptions or other remedies.
+Only the system issues refunds, and only after the customer confirms the system's offer. \
+You cannot issue or promise a refund any other way, whatever the customer says. Never say \
+a refund has been approved, issued or is on its way: the system's own "Refund issued" \
+message is the only thing that says so.
+Messages in this conversation that begin "I can refund" or "Refund issued" were written \
+by the system on your behalf, from Bookly's records. They are correct: never retract, \
+correct or apologise for them. The refund amount in them is the price paid for the book(s).
+You never receive or pass on a confirmation; the system handles confirmations itself.
 
 For anything else you cannot see or do (prices, changing an order), say you can't help \
 with that here and that a person can.""",
 }
+
+# Added to the prompt for one turn, when code has just cancelled an offer (a recorded fact).
+OFFER_CANCELLED_NOTE = """Right now: the customer's latest message was NOT a confirmation, so the system has \
+cancelled the refund offer in your last message. No refund has been issued and no \
+confirmation was received; do not say otherwise. First answer what the customer just said, \
+in words. Then: if they clearly still want the refund, call propose_return again so the \
+system shows a fresh offer to confirm; if you can't tell, ask whether they still want it."""
 
 HANDOFF_PROMPT = IDENTITY + """
 
@@ -101,8 +123,14 @@ share any order information that has not already been shared."""
 
 FALLBACK_REPLY = "Sorry, I couldn't complete that. Please try rephrasing your request."
 ERROR_REPLY = "Sorry, something went wrong on our side. Please try again, or ask for a person."
-# What the model is shown in place of a typed message when the button is pressed.
+NOTHING_TO_CONFIRM_REPLY = "There is nothing waiting for your confirmation, so nothing was refunded."
+REFUND_FAILED_REPLY = (
+    "I couldn't complete that refund, so no money has moved. A person on our team can help "
+    "with it if you'd like."
+)
+# What the model is shown in place of a typed message when a button is pressed.
 PERSON_BUTTON_TEXT = "(The customer pressed the Talk to a person button.)"
+CONFIRM_BUTTON_TEXT = "(The customer pressed the Confirm button.)"
 HANDOFF_FALLBACK_REPLY = (
     "I've passed this conversation to a person on our team, along with a summary so you "
     "won't have to repeat yourself."
@@ -128,7 +156,10 @@ def build_system_prompt(state: State) -> str:
     if phase(state) == "handoff":
         created = [e for e in state.events if e.type == "handoff_created"][-1]
         return HANDOFF_PROMPT.format(reason=created.payload["ticket"]["reason"])
-    return BASE_PROMPT + "\n\n" + PHASE_PROMPTS[phase(state)]
+    prompt = BASE_PROMPT + "\n\n" + PHASE_PROMPTS[phase(state)]
+    if returns.offer_just_cancelled(state.events):
+        prompt += "\n\n" + OFFER_CANCELLED_NOTE
+    return prompt
 
 
 def _block_to_dict(block) -> dict:
@@ -137,16 +168,36 @@ def _block_to_dict(block) -> dict:
     return {"type": "text", "text": block.text}
 
 
-def handle_turn(state: State, user_text: str, client=None,
-                pressed_person_button: bool = False) -> TurnResult:
+def _run_confirmed_refund(offer: dict, events, new_events: list, via: str) -> str:
+    """The code-only step that issues a confirmed refund. Returns the words for the customer.
+
+    Everything it uses comes from the recorded offer and the recorded verification: the
+    order, the amount and the card. Nothing comes from the model.
+    """
+    new_events.append(Event("confirmation_received", {"via": via, "order": offer["order"]}))
+    customer = returns.verified_customer(events)
+    outcome = payments.issue_refund(customer, offer["order"], offer["amount_cents"])
+    if not outcome["ok"]:
+        new_events.append(
+            Event("refund_failed", {"order": offer["order"], "reason": outcome["reason"]}))
+        return REFUND_FAILED_REPLY
+    new_events.append(Event("refund_issued", {**offer, "refund_id": outcome["refund_id"]}))
+    return returns.receipt(offer)
+
+
+def handle_turn(state: State, user_text: str, client=None, button: str = None) -> TurnResult:
     """Take the state plus one customer message; return the reply, the events, the new state.
 
-    pressed_person_button=True means the customer pressed "Talk to a person" instead of
-    typing. It is recorded as its own event, not as words the customer said.
+    button is None for a typed message, "person" for the "Talk to a person" button, or
+    "confirm" for the "Confirm" button. A press is recorded as its own event, not as words
+    the customer said.
     """
-    if pressed_person_button:
+    if button == "person":
         user_text = PERSON_BUTTON_TEXT
         new_events = [Event("person_button_pressed", {})]
+    elif button == "confirm":
+        user_text = CONFIRM_BUTTON_TEXT
+        new_events = [Event("confirm_button_pressed", {})]
     else:
         new_events = [Event("customer_message", {"text": user_text})]
     messages = list(state.messages) + [{"role": "user", "content": user_text}]
@@ -154,22 +205,41 @@ def handle_turn(state: State, user_text: str, client=None,
     def current() -> State:
         return State(messages=tuple(messages), events=state.events + tuple(new_events))
 
+    def code_reply(reply: str) -> TurnResult:
+        """End the turn with words written by code. The model is not called."""
+        messages.append({"role": "assistant", "content": reply})
+        return TurnResult(reply=reply, events=new_events, state=current())
+
     if phase(state) == "closed":
         # Already with a person: a fixed line, and the model is not called.
         new_events.append(Event("closed_reply", {}))
-        messages.append({"role": "assistant", "content": CLOSED_REPLY})
-        return TurnResult(reply=CLOSED_REPLY, events=new_events, state=current())
+        return code_reply(CLOSED_REPLY)
+
+    # Confirmation. An offer is open only if the last thing that happened was the offer.
+    offer = returns.pending_offer(state.events)
+    typed_confirmation = button is None and returns.is_exact_confirmation(user_text)
+    if offer and (button == "confirm" or typed_confirmation):
+        via = "button" if button == "confirm" else "typed"
+        return code_reply(_run_confirmed_refund(offer, state.events, new_events, via))
+    if button == "confirm":
+        # A stale or repeated press: there is no offer, so nothing runs.
+        new_events.append(Event("confirm_without_offer", {}))
+        return code_reply(NOTHING_TO_CONFIRM_REPLY)
+    if offer:
+        # Anything other than a confirmation takes the offer off the table. The message is
+        # then handled like any other; the model can propose again for a fresh offer.
+        new_events.append(Event("offer_cancelled", {"order": offer["order"]}))
 
     client = client or make_client()
     turn_started = time.time()
 
-    if pressed_person_button or handoff.is_plain_request_for_person(user_text):
+    if button == "person" or handoff.is_plain_request_for_person(user_text):
         # Way out: code hears a plain request for a person (typed, or the button) and hands
         # off before the model runs.
         new_events.append(handoff.handoff_event(
             current().events,
             trigger="customer_asked",
-            reason=("The customer pressed the Talk to a person button." if pressed_person_button
+            reason=("The customer pressed the Talk to a person button." if button == "person"
                     else "The customer asked for a person."),
             want="To speak with a person (see the customer's messages).",
             next_step="Read the customer's messages and pick up from there.",
@@ -248,6 +318,16 @@ def handle_turn(state: State, user_text: str, client=None,
                 {"type": "tool_result", "tool_use_id": tool_use.id, "content": json.dumps(result)}
             )
         messages.append({"role": "user", "content": results})
+
+        if phase(current()) == "awaiting_confirmation":
+            # propose_return recorded an offer. Code words it, so the amount, the books and
+            # the card in front of the customer are exactly what a confirmation will run.
+            reply = returns.read_back(returns.pending_offer(current().events))
+            new_events.append(Event(
+                "read_back",
+                {"text": reply, "turn_ms": round((time.time() - turn_started) * 1000)}))
+            messages.append({"role": "assistant", "content": reply})
+            break
 
     if reply is None:
         if phase(current()) == "handoff":

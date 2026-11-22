@@ -13,6 +13,14 @@ MAX_TOKENS = 500  # cap on the length of one reply
 MAX_STEPS_PER_TURN = 5  # most model calls code allows in one turn (an untested assumption)
 VERIFICATION_FAILURE_LIMIT = 2  # failed verification attempts before code locks lookups
 
+# Return rules (mock policy; the numbers are invented).
+REFUND_LIMIT_CENTS = 5000  # $50: the most the agent may refund one customer in total
+RETURN_WINDOW_DAYS = 30  # counted from the delivery date
+NON_RETURNABLE_FORMATS = ("ebook", "gift_card")
+# A pretend "today", so the 30-day rule gives the same answer whenever this is run.
+# The mock orders are dated around it. Production would use the real date.
+MOCK_TODAY = "2026-11-21"
+
 
 def get_api_key() -> str:
     """Read the key from the environment. It is never stored in the repo."""

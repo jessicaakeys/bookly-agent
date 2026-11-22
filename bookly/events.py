@@ -10,13 +10,22 @@ Event types so far:
   tool_refused                           code refused it (not on the current menu)
   verification_succeeded / _failed       recorded by code; "verified" is derived from these
   policy_found / policy_no_match         recorded by code when search_policy runs
+  return_eligibility_checked             code ran the return rules (eligible or not, and why)
+  return_proposed                        code recorded a refund offer: order, books, amount, card
+  read_back                              code showed the customer the exact offer
+  confirm_button_pressed                 the customer pressed "Confirm" (in place of
+                                         customer_message for that turn)
+  confirmation_received                  code heard a confirmation right after an offer
+  refund_issued / refund_failed          code issued the refund, or the payment system refused
+  offer_cancelled                        the customer said something else, so the offer is off
+  confirm_without_offer                  "Confirm" was pressed with no offer open; nothing ran
   handoff_created                        passed to a person; carries the ticket and the trigger
-                                         (customer_asked, model_escalated, verification_locked)
+                                         (customer_asked, model_escalated, verification_locked,
+                                         refund_over_limit)
   conversation_closed                    the closing message was sent; "closed" is derived from it
   closed_reply                           a message arrived after closing; fixed line, no model call
   step_limit_or_empty                    the turn ended without a reply from the model
   model_error                            the model could not be reached; code sent a fixed reply
-Later rungs add more (confirmations, refunds).
 """
 import time
 from dataclasses import dataclass, field

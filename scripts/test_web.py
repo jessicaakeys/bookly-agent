@@ -36,12 +36,12 @@ def test_typed_turn_returns_only_reply_and_closed():
     browser = _browser([_text("Hi! How can I help?")])
     data = browser.post("/api/turn", json={"conversation_id": None, "text": "hello"}).get_json()
     assert data["reply"] == "Hi! How can I help?" and data["closed"] is False
-    assert set(data) == {"conversation_id", "reply", "closed"}  # no events, no ticket
+    assert set(data) == {"conversation_id", "reply", "closed", "awaiting_confirmation"}  # no events, no ticket
 
 
 def test_button_hands_off_without_asking_the_model():
     result = handle_turn(State(), "", client=FakeClient([_text("Passed to a person.")]),
-                         pressed_person_button=True)
+                         button="person")
     created = [e for e in result.events if e.type == "handoff_created"]
     assert len(created) == 1 and created[0].payload["trigger"] == "customer_asked"
     assert "person_button_pressed" in kinds(result)
@@ -54,7 +54,7 @@ def test_button_keeps_what_was_verified_in_the_ticket():
     client = FakeClient([_tool_use("BK1042", "94110"), _text("Delivered.")])
     state = handle_turn(State(), "where is BK1042, zip 94110", client=client).state
     result = handle_turn(state, "", client=FakeClient([_text("Passed to a person.")]),
-                         pressed_person_button=True)
+                         button="person")
     ticket = [e for e in result.events if e.type == "handoff_created"][0].payload["ticket"]
     assert ticket["verified"] is True and ticket["verified_with_order"] == "BK1042"
     assert ticket["customer_said"] == ["where is BK1042, zip 94110"]
@@ -97,7 +97,7 @@ def test_model_outage_gets_a_fixed_reply():
 
 
 def test_button_still_hands_off_when_the_model_is_down():
-    result = handle_turn(State(), "", client=DownClient([]), pressed_person_button=True)
+    result = handle_turn(State(), "", client=DownClient([]), button="person")
     assert result.reply == HANDOFF_FALLBACK_REPLY
     assert "handoff_created" in kinds(result) and phase(result.state) == "closed"
 

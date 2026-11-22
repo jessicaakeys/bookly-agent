@@ -3,7 +3,7 @@
 The model only proposes a tool call. Code decides whether it is allowed (state.py),
 runs it here, and records what happened.
 """
-from bookly import config, handoff, policy, verification
+from bookly import config, handoff, payments, policy, returns, verification
 from bookly.events import Event
 from bookly.order_system import account_summary
 from bookly.state import State, failed_attempts
@@ -63,9 +63,43 @@ ESCALATE_TO_HUMAN = {
     },
 }
 
+_RETURN_INPUT = {
+    "type": "object",
+    "properties": {
+        "order": {"type": "string", "description": "The order number, e.g. BK1042."},
+        "items": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The exact title of each book to return, from the account summary.",
+        },
+    },
+    "required": ["order", "items"],
+}
+
+CHECK_RETURN_ELIGIBILITY = {
+    "name": "check_return_eligibility",
+    "description": (
+        "Check whether books from one of the customer's orders can be returned for a refund. "
+        "Use it when the customer asks WHETHER something can be returned. It offers nothing."
+    ),
+    "input_schema": _RETURN_INPUT,
+}
+
+PROPOSE_RETURN = {
+    "name": "propose_return",
+    "description": (
+        "Offer the customer a refund for books they want to return. Use it once you know "
+        "exactly which order and which book(s). The system checks the rules, works out the "
+        "amount, and shows the customer the exact offer to confirm. You do not state the offer."
+    ),
+    "input_schema": _RETURN_INPUT,
+}
+
 TOOL_DEFINITIONS = {
     "lookup_order": LOOKUP_ORDER,
     "search_policy": SEARCH_POLICY,
+    "check_return_eligibility": CHECK_RETURN_ELIGIBILITY,
+    "propose_return": PROPOSE_RETURN,
     "escalate_to_human": ESCALATE_TO_HUMAN,
 }
 
@@ -80,6 +114,10 @@ def run_tool(name: str, tool_input: dict, state: State):
         return _lookup_order(tool_input, state)
     if name == "search_policy":
         return _search_policy(tool_input)
+    if name == "check_return_eligibility":
+        return _return_tool(tool_input, state, propose=False)
+    if name == "propose_return":
+        return _return_tool(tool_input, state, propose=True)
     if name == "escalate_to_human":
         return _escalate_to_human(tool_input, state)
     return {"ok": False, "message": "Unknown tool."}, []
@@ -120,6 +158,55 @@ def _search_policy(tool_input: dict):
         "information and offer a person. Do not answer from your own knowledge.",
     }
     return result, [Event("policy_no_match", {"query": query})]
+
+
+def _return_tool(tool_input: dict, state: State, propose: bool):
+    """Both return tools run the same eligibility rule. Only propose_return records an offer.
+
+    The customer is taken from the recorded verification, never from the model's input, and
+    the amount comes from the mock data. The model supplies only an order and titles.
+    """
+    customer = returns.verified_customer(state.events)
+    if customer is None:
+        return {"ok": False, "message": "The customer is not verified."}, []
+    check = returns.eligibility(customer, tool_input.get("order", ""), tool_input.get("items"))
+    events = [Event("return_eligibility_checked", {
+        "order": check.get("order"), "items": check.get("items"),
+        "eligible": check["eligible"], "reason": check.get("reason"),
+    })]
+
+    if check.get("reason") == "over_limit":
+        # Handoff rule: a refund over the limit goes to a person. Code hands off here; it
+        # does not wait for the model to decide. The model is not told the limit.
+        events.append(handoff.handoff_event(
+            state.events + tuple(events),
+            trigger="refund_over_limit",
+            reason="This refund needs approval from a person.",
+            want=(f"Return {', '.join(check['items'])} from order {check['order']}: a refund "
+                  f"of {returns.money(check['amount_cents'])}."),
+            next_step=(f"Approve or decline. Already refunded to this customer: "
+                       f"{returns.money(payments.refunded_total_cents(customer))}; the "
+                       f"assistant's limit is {returns.money(config.REFUND_LIMIT_CENTS)}."),
+        ))
+        return {"ok": False, "eligible": False, "message": check["message"]}, events
+
+    if not check["eligible"]:
+        return {"ok": True, "eligible": False, "reason": check["reason"],
+                "message": check["message"]}, events
+
+    amount = returns.money(check["amount_cents"])
+    if not propose:
+        return {"ok": True, "eligible": True, "order": check["order"], "items": check["items"],
+                "refund_amount": amount,
+                "message": "Eligible. Nothing has been offered yet. If the customer wants to "
+                           "go ahead, call propose_return."}, events
+
+    events.append(Event("return_proposed", {
+        "order": check["order"], "items": check["items"],
+        "amount_cents": check["amount_cents"], "destination": check["destination"],
+    }))
+    return {"ok": True, "message": "The system has shown the customer the exact offer and "
+                                   "is waiting for their confirmation."}, events
 
 
 def _escalate_to_human(tool_input: dict, state: State):

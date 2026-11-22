@@ -67,6 +67,18 @@ def _agent_did(events) -> list:
             lines.append(f"Looked up policy: {', '.join(p['sections'])}")
         elif event.type == "policy_no_match":
             lines.append(f"Searched policy for \"{p['query']}\" and found nothing")
+        elif event.type == "return_eligibility_checked" and p["order"]:
+            verdict = "eligible" if p["eligible"] else f"not eligible ({p['reason']})"
+            lines.append(f"Checked a return on order {p['order']}: {verdict}")
+        elif event.type == "return_proposed":
+            lines.append(f"Offered a refund of ${p['amount_cents'] / 100:.2f} on order {p['order']}")
+        elif event.type == "offer_cancelled":
+            lines.append("The refund offer was cancelled (the customer did not confirm)")
+        elif event.type == "refund_issued":
+            lines.append(f"Issued a refund of ${p['amount_cents'] / 100:.2f} on order "
+                         f"{p['order']} ({', '.join(p['items'])}) to the {p['destination']}")
+        elif event.type == "refund_failed":
+            lines.append(f"A confirmed refund on order {p['order']} could not be issued ({p['reason']})")
     return lines or ["Nothing yet"]
 
 
@@ -87,7 +99,7 @@ def build_ticket(events, reason: str, want: str, next_step: str) -> dict:
 
 
 def handoff_event(events, trigger: str, reason: str, want: str, next_step: str) -> Event:
-    """trigger is one of: customer_asked, model_escalated, verification_locked."""
+    """trigger is one of: customer_asked, model_escalated, verification_locked, refund_over_limit."""
     ticket = build_ticket(events, reason, want, next_step)
     return Event("handoff_created", {"trigger": trigger, "ticket": ticket})
 
