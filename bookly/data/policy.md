@@ -13,7 +13,11 @@ E-books and gift cards cannot be returned.
 
 ## Refunds
 Keywords: refund, refunded, money back, payment, card, credit
-Refunds go to the original payment method. Bookly does not refund to a different card or account.
+Refunds go to the original payment method. Bookly does not refund to a different card or account. Larger refunds are reviewed by a person on the Bookly team.
+
+## Sending the book back
+Keywords: send back, sending, mail, ship back, post, label, return shipping, keep
+You do not need to send the book back. When a refund is approved, it goes to your original payment method and you keep the book. For a low-priced item, shipping it back can cost more than the book itself, so Bookly does not ask for it.
 
 ## Shipping times
 Keywords: shipping, ship, shipped, delivery, deliver, delivered, arrive, how long, take

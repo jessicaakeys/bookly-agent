@@ -11,12 +11,14 @@ Event types so far:
   verification_succeeded / _failed       recorded by code; "verified" is derived from these
   policy_found / policy_no_match         recorded by code when search_policy runs
   return_eligibility_checked             code ran the return rules (eligible or not, and why)
-  return_proposed                        code recorded a refund offer: order, books, amount, card
+  return_proposed                        code recorded a refund offer: order, books, amount, card,
+                                         and return_required (false: the customer keeps the book)
   read_back                              code showed the customer the exact offer
   confirm_button_pressed                 the customer pressed "Confirm" (in place of
                                          customer_message for that turn)
   confirmation_received                  code heard a confirmation right after an offer
-  refund_issued / refund_failed          code issued the refund, or the payment system refused
+  refund_issued / refund_failed          code issued the refund (carries the offer, including
+                                         return_required), or the payment system refused
   offer_cancelled                        the customer said something else, so the offer is off
   confirm_without_offer                  "Confirm" was pressed with no offer open; nothing ran
   handoff_created                        passed to a person; carries the ticket and the trigger

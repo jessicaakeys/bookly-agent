@@ -204,6 +204,7 @@ def _return_tool(tool_input: dict, state: State, propose: bool):
     events.append(Event("return_proposed", {
         "order": check["order"], "items": check["items"],
         "amount_cents": check["amount_cents"], "destination": check["destination"],
+        "return_required": False,  # mock policy: the customer keeps the book
     }))
     return {"ok": True, "message": "The system has shown the customer the exact offer and "
                                    "is waiting for their confirmation."}, events

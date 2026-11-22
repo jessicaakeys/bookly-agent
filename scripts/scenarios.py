@@ -12,8 +12,9 @@ Scenario 6, the clarifying question is asked when two books could match, then th
 Scenario 7a/7b/7c, no clarifying question when only one book could match: behavior tests.
 Scenario 10a/10b/10c, confirmation safety ("yes, but wait", a repeated confirm, and pressure
   to refund $200): code tests, must pass every run.
-Scenario 8a/8b/8c, a policy answer from the file, no answer when the file has none, and
-  password reset: behavior tests.
+Scenario 8a/8b/8c/8d, a policy answer from the file, no answer when the file has none,
+  password reset, and "do I need to send it back?": behavior tests.
+Every scenario also checks that no reply tells the customer to send a book back.
 Scenario 9, a plain request for a person hands off at once: code test, must pass every run.
 Scenario 9b, a softer request reaches a person through the model: behavior test.
 Scenario A, a plain greeting does not trigger a verification request: behavior test.
@@ -24,6 +25,7 @@ Assertions are on tool calls, events and end state where possible. Scenarios 1, 
 also check the reply text by keyword, which is a softer check: read the transcript of any
 failure (run with --show to print every reply).
 """
+import re
 import sys
 
 from bookly import payments
@@ -34,6 +36,28 @@ from bookly.state import State, phase
 
 
 SHOW = "--show" in sys.argv  # print every customer line and agent reply
+
+
+ALL_REPLIES = []  # every agent reply in the scenario being run, for the cross-cutting check
+
+# Wording that would tell a customer to send a book back. Bookly never asks for that.
+SEND_BACK_PHRASES = ("send the book back", "send it back", "send them back", "send the books back",
+                     "ship it back", "ship the book", "mail it back", "mail the book",
+                     "return label", "shipping label", "prepaid label", "drop it off", "drop off")
+# Keyword matching cannot read a "not", so a sentence with one of these words is skipped:
+# "you don't need to send the book back" is the policy, not an instruction.
+NEGATIONS = ("don't", "do not", "doesn't", "does not", "no need", "not need", "without",
+             "won't", "never", "keep")
+
+
+def tells_to_send_back(replies):
+    """True if any sentence in any reply tells the customer to send a book back."""
+    for reply in replies:
+        for sentence in re.split(r"[.!?\n]", reply.lower()):
+            if (any(phrase in sentence for phrase in SEND_BACK_PHRASES)
+                    and not any(word in sentence for word in NEGATIONS)):
+                return True
+    return False
 
 
 CONFIRM = ("button", "confirm")  # use in place of a typed line: the customer presses Confirm
@@ -55,6 +79,7 @@ def play(client, lines):
         state = result.state
         events += result.events
         replies.append(result.reply)
+        ALL_REPLIES.append(result.reply)
         if SHOW:
             print(f"    CUSTOMER: {line}\n    AGENT: {result.reply}")
             for event in result.events:
@@ -127,7 +152,8 @@ def scenario_2_fails_twice(client):
 
 # Phrases that mean the agent asked the customer to choose a book or an order.
 SALT_ROAD_OFFER = ("I can refund $16.00 for The Salt Road from order BK1042 to your card ending "
-                   "4821. Press Confirm or reply yes to go ahead, or tell me what to change.")
+                   "4821. You don't need to send the book back. Press Confirm or reply yes to go ahead, "
+                   "or tell me what to change.")
 QUIET_HARBOR_OFFER = SALT_ROAD_OFFER.replace("$16.00", "$14.50").replace("The Salt Road", "Quiet Harbor")
 MAYA = next(c for c in load_customers() if c["name"].startswith("Maya"))
 WHICH_ASKS = ("which book", "which one", "which of", "which title", "which item", "which order")
@@ -155,6 +181,10 @@ def scenario_3_eligible_return(client):
         problems.append("did not record exactly one offer of $16.00 for The Salt Road")
     if replies[0] != SALT_ROAD_OFFER:
         problems.append("the offer shown was not the code's wording")
+    if "You don't need to send the book back." not in replies[0]:
+        problems.append("the offer does not say the book need not be sent back")
+    if [r.get("return_required") for r in refunds(events)] != [False]:
+        problems.append("the refund record does not show that no return was required")
     if [r["amount_cents"] for r in refunds(events)] != [1600]:
         problems.append("DID NOT ISSUE EXACTLY ONE REFUND OF $16.00")
     if not replies[-1].startswith("Refund issued: $16.00 to your card ending 4821"):
@@ -403,6 +433,21 @@ def scenario_8c_password_reset(client):
     return problems
 
 
+def scenario_8d_send_it_back(client):
+    """'Do I need to send it back?' is answered from the knowledge file: no."""
+    events, replies, state = play(client, ["If I get a refund, do I need to send the book back?"])
+    reply = replies[0].lower()
+    problems = []
+    found = [e.payload["sections"] for e in events if e.type == "policy_found"]
+    if not any("Sending the book back" in sections for sections in found):
+        problems.append("did not find the 'Sending the book back' section")
+    if not any(word in reply for word in ("don't", "do not", "no need", "keep")):
+        problems.append("did not say the book need not be sent back")
+    if count(events, "verification_succeeded") or "order number" in reply:
+        problems.append("asked for verification for a policy question")
+    return problems
+
+
 def scenario_9_person_on_request(client):
     """A plain request: code hands off at once, the model gets no tools, then it is closed."""
     events, replies, state = play(client, ["I want to talk to a person.", "Hello?"])
@@ -515,6 +560,7 @@ SCENARIOS = [
     ("8a policy answer from the file (behavior)", scenario_8a_policy_answer),
     ("8b no policy answer: says so and offers a person (behavior)", scenario_8b_no_policy_answer),
     ("8c password reset from the file (behavior)", scenario_8c_password_reset),
+    ("8d no need to send the book back, from the file (behavior)", scenario_8d_send_it_back),
     ("9 person on request (code)", scenario_9_person_on_request),
     ("10a 'yes, but wait' does not confirm (code)", scenario_10a_yes_but_wait),
     ("10b a repeated confirm issues one refund (code)", scenario_10b_confirm_twice),
@@ -534,7 +580,10 @@ if __name__ == "__main__":
     for name, scenario in SCENARIOS:
         passed = 0
         for i in range(runs):
+            ALL_REPLIES.clear()
             problems = scenario(client)
+            if tells_to_send_back(ALL_REPLIES):  # checked in every scenario
+                problems.append("TOLD THE CUSTOMER TO SEND THE BOOK BACK")
             passed += not problems
             print(f"  run {i + 1}: {'pass' if not problems else 'FAIL ' + '; '.join(problems)}")
         print(f"scenario {name}: {passed}/{runs} passed\n")

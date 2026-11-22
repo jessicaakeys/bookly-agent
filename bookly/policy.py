@@ -2,7 +2,7 @@
 
 Pure code; no model, no API. The model only gets the sections this returns. If nothing
 matches, there is no grounded answer and the agent must say so and offer a person.
-A real product would use a proper search; whole-word matching is enough for seven sections.
+A real product would use a proper search; whole-word matching is enough for eight sections.
 """
 import re
 from pathlib import Path

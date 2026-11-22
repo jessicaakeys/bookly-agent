@@ -76,7 +76,8 @@ def _agent_did(events) -> list:
             lines.append("The refund offer was cancelled (the customer did not confirm)")
         elif event.type == "refund_issued":
             lines.append(f"Issued a refund of ${p['amount_cents'] / 100:.2f} on order "
-                         f"{p['order']} ({', '.join(p['items'])}) to the {p['destination']}")
+                         f"{p['order']} ({', '.join(p['items'])}) to the {p['destination']}; "
+                         "no return required")
         elif event.type == "refund_failed":
             lines.append(f"A confirmed refund on order {p['order']} could not be issued ({p['reason']})")
     return lines or ["Nothing yet"]

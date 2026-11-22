@@ -117,15 +117,21 @@ def is_exact_confirmation(text: str) -> bool:
     return " ".join(words) in CONFIRM_WORDS
 
 
+def _book_or_books(offer: dict) -> str:
+    return "book" if len(offer["items"]) == 1 else "books"
+
+
 def read_back(offer: dict) -> str:
     """The offer the customer sees. Fixed wording; the amount and card come from code."""
     return (f"I can refund {money(offer['amount_cents'])} for {_titles(offer['items'])} from "
-            f"order {offer['order']} to your {offer['destination']}. Press Confirm or reply "
-            "yes to go ahead, or tell me what to change.")
+            f"order {offer['order']} to your {offer['destination']}. You don't need to send "
+            f"the {_book_or_books(offer)} back. Press Confirm or reply yes to go ahead, or "
+            "tell me what to change.")
 
 
 def receipt(offer: dict) -> str:
     """What the customer sees once the refund has been issued. Fixed wording."""
     return (f"Refund issued: {money(offer['amount_cents'])} to your {offer['destination']} for "
-            f"{_titles(offer['items'])} (order {offer['order']}). Is there anything else I can "
-            "help with?")
+            f"{_titles(offer['items'])} (order {offer['order']}). No return is needed; the "
+            f"{_book_or_books(offer)} {'is' if len(offer['items']) == 1 else 'are'} yours to "
+            "keep. Is there anything else I can help with?")
