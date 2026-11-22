@@ -6,8 +6,9 @@ code runs the tool and records the event, and the result goes back to the model.
 ends when the model gives a reply, or when code hits the step limit.
 
 A handoff (passing the conversation to a person) can start three ways: the customer plainly
-asks, the model calls escalate_to_human, or verification fails too many times. After any of
-them the model has no tools and writes one closing message, then the conversation is closed.
+asks (in words, or by pressing the "Talk to a person" button), the model calls
+escalate_to_human, or verification fails too many times. After any of them the model has no
+tools and writes one closing message, then the conversation is closed.
 """
 import json
 import time
@@ -21,7 +22,8 @@ from bookly.state import State, allowed_tools, failed_attempts, phase
 from bookly.tools import run_tool, tool_definitions
 
 IDENTITY = """You are Bookly's customer support assistant for an online bookstore.
-Be brief, friendly and plain-spoken."""
+Be brief, friendly and plain-spoken. Write plain text only: no asterisks, bullet symbols \
+or other formatting."""
 
 BASE_PROMPT = IDENTITY + """
 
@@ -29,11 +31,9 @@ Your first job is to find out what the customer needs. If they have not said, gr
 and ask how you can help. Do not ask for an order number or any verifying detail until the \
 customer has asked about an existing order.
 
-A person on Bookly's team is always available. In your first reply of the conversation, \
-mention in a few words that the customer can ask for a person at any time. Mention it again \
-only when something goes wrong: you can't help, you can't verify them, or you have no \
-answer. Say it once per reply at most: if a reply already offers to pass the customer to a \
-person, do not add the reminder as well. If the customer asks for a person, accepts your offer of one, or is clearly stuck \
+A person on Bookly's team is always available. Mention it only when something goes wrong: \
+you can't help, you can't verify them, or you have no answer. Say it once per reply at \
+most. If the customer asks for a person, accepts your offer of one, or is clearly stuck \
 or upset, call escalate_to_human straight away. Do not argue or try to keep them. If a \
 message mentions a person, human or agent but you can't tell whether they want one (for \
 example "are you a human?"), say honestly that you are an AI assistant and ask whether \
@@ -100,6 +100,9 @@ Do not promise when or how they will be contacted, do not ask another question, 
 share any order information that has not already been shared."""
 
 FALLBACK_REPLY = "Sorry, I couldn't complete that. Please try rephrasing your request."
+ERROR_REPLY = "Sorry, something went wrong on our side. Please try again, or ask for a person."
+# What the model is shown in place of a typed message when the button is pressed.
+PERSON_BUTTON_TEXT = "(The customer pressed the Talk to a person button.)"
 HANDOFF_FALLBACK_REPLY = (
     "I've passed this conversation to a person on our team, along with a summary so you "
     "won't have to repeat yourself."
@@ -134,9 +137,18 @@ def _block_to_dict(block) -> dict:
     return {"type": "text", "text": block.text}
 
 
-def handle_turn(state: State, user_text: str, client=None) -> TurnResult:
-    """Take the state plus one customer message; return the reply, the events, the new state."""
-    new_events = [Event("customer_message", {"text": user_text})]
+def handle_turn(state: State, user_text: str, client=None,
+                pressed_person_button: bool = False) -> TurnResult:
+    """Take the state plus one customer message; return the reply, the events, the new state.
+
+    pressed_person_button=True means the customer pressed "Talk to a person" instead of
+    typing. It is recorded as its own event, not as words the customer said.
+    """
+    if pressed_person_button:
+        user_text = PERSON_BUTTON_TEXT
+        new_events = [Event("person_button_pressed", {})]
+    else:
+        new_events = [Event("customer_message", {"text": user_text})]
     messages = list(state.messages) + [{"role": "user", "content": user_text}]
 
     def current() -> State:
@@ -151,17 +163,20 @@ def handle_turn(state: State, user_text: str, client=None) -> TurnResult:
     client = client or make_client()
     turn_started = time.time()
 
-    if handoff.is_plain_request_for_person(user_text):
-        # Way out: code hears a plain request for a person and hands off before the model runs.
+    if pressed_person_button or handoff.is_plain_request_for_person(user_text):
+        # Way out: code hears a plain request for a person (typed, or the button) and hands
+        # off before the model runs.
         new_events.append(handoff.handoff_event(
             current().events,
             trigger="customer_asked",
-            reason="The customer asked for a person.",
+            reason=("The customer pressed the Talk to a person button." if pressed_person_button
+                    else "The customer asked for a person."),
             want="To speak with a person (see the customer's messages).",
             next_step="Read the customer's messages and pick up from there.",
         ))
 
     reply = None
+    model_failed = False
     for _ in range(config.MAX_STEPS_PER_TURN):
         # Handoff rule: too many failed verification attempts sends the customer to a person.
         if (phase(current()) != "handoff"
@@ -184,7 +199,14 @@ def handle_turn(state: State, user_text: str, client=None) -> TurnResult:
             request["tools"] = tool_definitions(allowed)
 
         call_started = time.time()
-        response = client.messages.create(**request)
+        try:
+            response = client.messages.create(**request)
+        except anthropic.APIError as error:
+            # The model could not be reached. Code still finishes the turn, so a handoff
+            # that has already been recorded still closes with a fixed message.
+            new_events.append(Event("model_error", {"error": type(error).__name__}))
+            model_failed = True
+            break
         call_ms = round((time.time() - call_started) * 1000)
 
         blocks = [b for b in response.content if b.type in ("text", "tool_use")]
@@ -228,8 +250,13 @@ def handle_turn(state: State, user_text: str, client=None) -> TurnResult:
         messages.append({"role": "user", "content": results})
 
     if reply is None:
-        reply = HANDOFF_FALLBACK_REPLY if phase(current()) == "handoff" else FALLBACK_REPLY
-        new_events.append(Event("step_limit_or_empty", {"max_steps": config.MAX_STEPS_PER_TURN}))
+        if phase(current()) == "handoff":
+            reply = HANDOFF_FALLBACK_REPLY
+        else:
+            reply = ERROR_REPLY if model_failed else FALLBACK_REPLY
+        if not model_failed:
+            new_events.append(
+                Event("step_limit_or_empty", {"max_steps": config.MAX_STEPS_PER_TURN}))
         # Keep the saved conversation valid: it must end on an assistant message.
         if messages[-1]["role"] == "user":
             messages.append({"role": "assistant", "content": reply})

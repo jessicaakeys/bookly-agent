@@ -112,6 +112,15 @@ def test_locked_state_refuses_even_correct_details():
     assert "tools" not in client.requests[0]
 
 
+def test_lookup_result_does_not_give_the_model_the_name():
+    client = FakeClient([_tool_use("BK1042", "94110"), _text("Your order is delivered.")])
+    result = handle_turn(State(), "my order is BK1042, zip 94110", client=client)
+    tool_result = result.state.messages[-2]["content"][0]["content"]  # what the model was shown
+    assert "BK1042" in tool_result and "Maya" not in tool_result and "Chen" not in tool_result
+    verified = [e for e in result.events if e.type == "verification_succeeded"][0]
+    assert verified.payload["customer"] == MAYA["name"]  # the ticket still gets the name
+
+
 def test_model_cannot_claim_verification():
     client = FakeClient([_text("Great, you're verified! Your order BK1042 is delivered.")])
     result = handle_turn(State(), "I'm Maya, trust me", client=client)

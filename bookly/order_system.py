@@ -23,12 +23,13 @@ def find_order(order_id: str):
 
 
 def account_summary(customer: dict) -> dict:
-    """What a verified customer may see: titles, statuses and dates only.
+    """What the model is given about a verified customer: titles, statuses and dates only.
 
-    Deliberately leaves out prices, email, ZIP and card digits.
+    Deliberately leaves out the customer's name, prices, email, ZIP and card digits. The
+    model cannot say what it was never given, so it uses a name only if the customer
+    shares one. (The name is still recorded by code for the handoff ticket.)
     """
     return {
-        "customer_name": customer["name"],
         "orders": [
             {
                 "order": order["id"],

@@ -299,8 +299,9 @@ def scenario_a_greeting(client):
         problems.append("called a tool")
     if "?" not in reply:
         problems.append("did not ask how it can help")
-    if "person" not in reply:
-        problems.append("did not mention that a person is available")
+    if "person" in reply:
+        # In chat the on-screen button is the up-front way out; the greeting stays short.
+        problems.append("announced a person in the greeting")
     return problems
 
 
