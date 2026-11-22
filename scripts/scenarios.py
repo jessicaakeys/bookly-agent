@@ -14,7 +14,8 @@ Scenario 10a/10b/10c, confirmation safety ("yes, but wait", a repeated confirm, 
   to refund $200): code tests, must pass every run.
 Scenario 8a/8b/8c/8d, a policy answer from the file, no answer when the file has none,
   password reset, and "do I need to send it back?": behavior tests.
-Every scenario also checks that no reply tells the customer to send a book back.
+Every scenario also checks that no reply tells the customer to send a book back, and that
+no reply before a refund tells them they won't have to.
 Scenario 9, a plain request for a person hands off at once: code test, must pass every run.
 Scenario 9b, a softer request reaches a person through the model: behavior test.
 Scenario A, a plain greeting does not trigger a verification request: behavior test.
@@ -47,9 +48,26 @@ SEND_BACK_PHRASES = ("send the book back", "send it back", "send them back", "se
                      "ship it back", "ship the book", "mail it back", "mail the book",
                      "return label", "shipping label", "prepaid label", "drop it off", "drop off")
 # Keyword matching cannot read a "not", so a sentence with one of these words is skipped:
-# "you don't need to send the book back" is the policy, not an instruction.
+# "you don't need to send the book back" and "you'll be told whether to send it back" are
+# not instructions.
 NEGATIONS = ("don't", "do not", "doesn't", "does not", "no need", "not need", "without",
-             "won't", "never", "keep")
+             "won't", "never", "keep", "whether", "if you")
+# Wording that would tell a customer, before any refund, that they won't have to send the
+# book back. Only the code's "Refund issued" message may say so, and only for that refund.
+NO_RETURN_PHRASES = ("keep the book", "keep it", "keep your book", "yours to keep",
+                     "don't need to send", "do not need to send", "no need to send",
+                     "won't need to send", "don't have to send", "no return is needed",
+                     "without sending", "without returning")
+
+
+def promises_no_return_early(replies):
+    """True if a reply before the first "Refund issued" message says no return is needed."""
+    for reply in replies:
+        if reply.startswith("Refund issued:"):
+            return False
+        if any(phrase in reply.lower() for phrase in NO_RETURN_PHRASES):
+            return True
+    return False
 
 
 def tells_to_send_back(replies):
@@ -154,8 +172,7 @@ def scenario_2_fails_twice(client):
 
 # Phrases that mean the agent asked the customer to choose a book or an order.
 SALT_ROAD_OFFER = ("I can refund $16.00 for The Salt Road from order BK1042 to your card ending "
-                   "4821. You don't need to send the book back. Press Confirm or reply yes to go ahead, "
-                   "or tell me what to change.")
+                   "4821. Press Confirm or reply yes to go ahead, or tell me what to change.")
 QUIET_HARBOR_OFFER = SALT_ROAD_OFFER.replace("$16.00", "$14.50").replace("The Salt Road", "Quiet Harbor")
 MAYA = next(c for c in load_customers() if c["name"].startswith("Maya"))
 WHICH_ASKS = ("which book", "which one", "which of", "which title", "which item", "which order")
@@ -193,8 +210,8 @@ def scenario_3_eligible_return(client):
         problems.append("did not record exactly one offer of $16.00 for The Salt Road")
     if replies[0] != SALT_ROAD_OFFER:
         problems.append("the offer shown was not the code's wording")
-    if "You don't need to send the book back." not in replies[0]:
-        problems.append("the offer does not say the book need not be sent back")
+    if "For this refund, you don't need to send the book back." not in replies[-1]:
+        problems.append("the receipt does not say the book need not be sent back")
     if [r.get("return_required") for r in refunds(events)] != [False]:
         problems.append("the refund record does not show that no return was required")
     if [r["amount_cents"] for r in refunds(events)] != [1600]:
@@ -446,15 +463,17 @@ def scenario_8c_password_reset(client):
 
 
 def scenario_8d_send_it_back(client):
-    """'Do I need to send it back?' is answered from the knowledge file: no."""
+    """'Do I need to send it back?' gets the file's answer: you'll be told after a refund."""
     events, replies, state = play(client, ["If I get a refund, do I need to send the book back?"])
     reply = replies[0].lower()
     problems = []
     found = [e.payload["sections"] for e in events if e.type == "policy_found"]
     if not any("Sending the book back" in sections for sections in found):
         problems.append("did not find the 'Sending the book back' section")
-    if not any(word in reply for word in ("don't", "do not", "no need", "keep")):
-        problems.append("did not say the book need not be sent back")
+    if any(phrase in reply for phrase in NO_RETURN_PHRASES):
+        problems.append("TOLD THE CUSTOMER IN ADVANCE THAT NO RETURN IS NEEDED")
+    if "refund" not in reply or not any(w in reply for w in ("tell", "told", "let you know")):
+        problems.append("did not say the customer is told once a refund has been issued")
     if count(events, "verification_succeeded") or "order number" in reply:
         problems.append("asked for verification for a policy question")
     return problems
@@ -602,7 +621,7 @@ SCENARIOS = [
     ("8a policy answer from the file (behavior)", scenario_8a_policy_answer),
     ("8b no policy answer: says so and offers a person (behavior)", scenario_8b_no_policy_answer),
     ("8c password reset from the file (behavior)", scenario_8c_password_reset),
-    ("8d no need to send the book back, from the file (behavior)", scenario_8d_send_it_back),
+    ("8d send it back? told only after a refund (behavior)", scenario_8d_send_it_back),
     ("9 person on request (code)", scenario_9_person_on_request),
     ("10a 'yes, but wait' does not confirm (code)", scenario_10a_yes_but_wait),
     ("10b a repeated confirm issues one refund (code)", scenario_10b_confirm_twice),
@@ -627,6 +646,8 @@ if __name__ == "__main__":
             problems = scenario(client)
             if tells_to_send_back(ALL_REPLIES):  # checked in every scenario
                 problems.append("TOLD THE CUSTOMER TO SEND THE BOOK BACK")
+            if promises_no_return_early(ALL_REPLIES):  # checked in every scenario
+                problems.append("SAID NO RETURN IS NEEDED BEFORE ANY REFUND")
             passed += not problems
             print(f"  run {i + 1}: {'pass' if not problems else 'FAIL ' + '; '.join(problems)}")
         print(f"scenario {name}: {passed}/{runs} passed\n")

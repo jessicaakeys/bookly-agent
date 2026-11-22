@@ -100,6 +100,16 @@ def test_policy_search():
     assert policy.search("how long do I have to return a book")[0]["title"] == "Return window"
     assert policy.search("I forgot my password")[0]["title"] == "Password reset"
     assert policy.search("can I return an ebook")[0]["title"] == "Items that cannot be returned"
+    titles = lambda question: [s["title"] for s in policy.search(question)]
+    # A general question gets the window, the exclusions and where the money goes, and not
+    # the section about sending a book back.
+    assert titles("refund policy") == ["Return window", "Items that cannot be returned", "Refunds"]
+    assert titles("what is your return policy") == titles("refund policy")
+    assert "Sending the book back" in titles("If I get a refund, do I need to send the book back?")
+    # No section tells a customer in advance that books are kept.
+    everything = " ".join(s["text"] for s in policy.load_sections()).lower()
+    assert "keep the book" not in everything and "do not need to send" not in everything
+    assert "Keywords" not in str(policy.search("refund policy"))  # the model sees no keywords
     assert policy.search("do you price match") == []
     assert policy.search("") == []
 

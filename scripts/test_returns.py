@@ -14,8 +14,7 @@ from scripts.test_verification import FakeClient, _text, _tool_use, kinds
 CUSTOMERS = {c["name"].split()[0]: c for c in load_customers()}
 MAYA, DANIEL, PRIYA = CUSTOMERS["Maya"], CUSTOMERS["Daniel"], CUSTOMERS["Priya"]
 SALT_ROAD_OFFER = ("I can refund $16.00 for The Salt Road from order BK1042 to your card ending "
-                   "4821. You don't need to send the book back. Press Confirm or reply yes to go ahead, "
-                   "or tell me what to change.")
+                   "4821. Press Confirm or reply yes to go ahead, or tell me what to change.")
 
 
 def _verified(order="BK1042", detail="94110"):
@@ -87,8 +86,8 @@ def test_payment_system_refuses_on_its_own():
 def test_wording_for_two_books():
     offer = {"order": "BK1042", "items": ["The Salt Road", "Quiet Harbor"], "amount_cents": 3050,
              "destination": "card ending 4821"}
-    assert "You don't need to send the books back." in returns.read_back(offer)
-    assert "No return is needed; the books are yours to keep." in returns.receipt(offer)
+    assert "send" not in returns.read_back(offer)  # the offer says nothing about sending back
+    assert "For this refund, you don't need to send the books back." in returns.receipt(offer)
 
 
 def test_exact_confirmation_only():
@@ -122,7 +121,7 @@ def test_typed_yes_issues_the_refund_without_the_model():
     assert len(issued) == 1 and issued[0].payload["amount_cents"] == 1600
     assert issued[0].payload["order"] == "BK1042" and issued[0].payload["items"] == ["The Salt Road"]
     assert result.reply.startswith("Refund issued: $16.00 to your card ending 4821 for The Salt Road")
-    assert "No return is needed; the book is yours to keep." in result.reply
+    assert "For this refund, you don't need to send the book back." in result.reply
     assert issued[0].payload["return_required"] is False  # recorded for the team trace
     assert payments.refunded_total_cents(MAYA) == 1600 and phase(result.state) == "verified"
     assert kinds(result) == ["customer_message", "confirmation_received", "refund_issued"]
@@ -251,6 +250,9 @@ def test_web_confirm_button():
 
 
 if __name__ == "__main__":
+    import tempfile
+    from pathlib import Path
+    web.uat_log.LOG_DIR = Path(tempfile.mkdtemp())  # test logs go to a throwaway folder
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for test in tests:
         test()
