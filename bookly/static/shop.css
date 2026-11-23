@@ -78,17 +78,106 @@ body { margin: 0; font-family: var(--text); background: var(--cream); color: var
 #launcher { position: fixed; right: 24px; bottom: 24px; z-index: 20;
             display: flex; align-items: center; gap: 10px; padding: 14px 22px;
             border-radius: 999px; border: 3px solid var(--cream); background: var(--coral);
-            color: #fff; font-size: 16px; font-weight: 600; cursor: pointer;
+            color: #fff; font-family: inherit; font-size: 16px; font-weight: 600; cursor: pointer;
             box-shadow: 0 8px 24px rgba(27, 27, 31, 0.28); }
 #launcher svg { width: 22px; height: 22px; flex: none; }
 
-/* ---- The box the chat opens in, just above the button ------------------------------------ */
+/* ---- The chat box: two rounded blocks side by side, just above the chat button ----------
+   The right block is the conversation. The left block is the panel, "What we've done together". */
+
+/* Anything the page marks as hidden stays hidden, whatever its other styling says. */
+[hidden] { display: none !important; }
 
 #widget { position: fixed; right: 24px; bottom: 96px; z-index: 10;
-          width: min(780px, calc(100vw - 48px)); height: min(640px, calc(100vh - 120px));
-          border-radius: 24px; overflow: hidden; background: #fff;
-          box-shadow: 0 18px 50px rgba(27, 27, 31, 0.3); }
-#widget[hidden] { display: none; }
+          width: min(800px, calc(100vw - 48px)); height: min(640px, calc(100vh - 120px)); }
+/* The chat sits on the right, above the chat button, and never moves. The panel appears
+   to its left once there is something to show in it. */
+#layout { display: flex; flex-direction: row-reverse; gap: 12px; height: 100%; }
+#widget main, #panel { border-radius: 24px; box-shadow: 0 18px 50px rgba(27, 27, 31, 0.3); }
+#widget main { position: relative; flex: none; width: min(528px, 100%); display: flex;
+               flex-direction: column; overflow: hidden; background: #fff; }
+#widget button, #widget input, #widget select { font: inherit; }
+#widget button { border: 0; cursor: pointer; }
+#widget button:disabled, #widget input:disabled { opacity: 0.5; cursor: default; }
+#widget svg { width: 20px; height: 20px; flex: none; }
+
+/* The header: the name, the way to a person, the settings button and the close button. */
+/* Turquoise, taken from the blue notebook edge in the photo. It stands out from the orange
+   top of the shop behind the box without fighting it. It is a light colour, so the words
+   and icons on it are black: white would be hard to read. */
+#widget header { display: flex; align-items: center; gap: 8px; padding: 14px 14px 14px 20px;
+                 background: linear-gradient(90deg, #56b9c2, #44a9b6); color: var(--ink); }
+#widget header h2 { margin: 0 auto 0 0; font-family: var(--display); font-size: 20px; }
+#widget #person { padding: 8px 14px; border-radius: 999px; background: #fff; color: var(--ink);
+                  font-size: 14px; font-weight: 600; }
+#widget .icon { width: 36px; height: 36px; padding: 0; border-radius: 50%; color: var(--ink);
+                background: rgba(255, 255, 255, 0.45); display: flex; align-items: center;
+                justify-content: center; }
+
+/* The settings menu drops down under the header. */
+#settings { position: absolute; top: 68px; right: 12px; z-index: 5; width: 230px; padding: 14px;
+            border-radius: 16px; background: #fff; box-shadow: 0 8px 24px rgba(27, 27, 31, 0.25);
+            display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+#settings select { width: 100%; margin-top: 4px; font-size: 14px; }
+#settings a { color: var(--ink); }
+
+/* The messages. The assistant's are tinted orange on the left; the customer's are black on
+   the right. One corner of each bubble is tighter, pointing at whoever said it. */
+#messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column;
+            gap: 10px; }
+#messages > * { flex: none; }  /* in a short window the list scrolls; nothing gets squashed */
+.message { max-width: 80%; padding: 10px 16px; line-height: 1.4; white-space: pre-wrap; }
+.agent { align-self: flex-start; background: #fff0d9; border-radius: 20px 20px 20px 6px; }
+.customer { align-self: flex-end; background: var(--ink); color: #fff;
+            border-radius: 20px 20px 6px 20px; }
+.hearing { opacity: 0.6; }  /* words still being heard, before the button is released */
+.note { align-self: center; color: var(--grey); font-size: 13px; text-align: center; }
+#widget #confirm { align-self: flex-start; padding: 10px 22px; border-radius: 999px;
+                   background: var(--teal); color: #fff; font-weight: 600; }
+
+/* The voice button: Start, then Hold to talk. It turns coral while the microphone is open. */
+#voice { display: flex; padding: 12px 16px 8px; }
+#widget #start, #widget #talk { flex: 1; display: flex; align-items: center; justify-content: center;
+                                gap: 10px; padding: 15px; border-radius: 999px; background: var(--ink);
+                                color: #fff; font-size: 16px; font-weight: 600;
+                                user-select: none; touch-action: none; }
+#widget #talk.listening { background: var(--coral); }
+
+/* The typing row: a rounded text box and a round send button. */
+#widget form { display: flex; gap: 8px; padding: 0 16px 16px; }
+#widget #text { flex: 1; min-width: 0; padding: 12px 18px; border-radius: 999px;
+                border: 1.5px solid #d6d6db; background: #fff; font-size: 15px; }
+#widget #text:focus { outline: none; border-color: var(--ink); }
+#widget #send { width: 46px; height: 46px; padding: 0; flex: none; border-radius: 50%;
+                background: var(--coral); color: #fff; display: flex; align-items: center;
+                justify-content: center; }
+
+/* The panel: hidden until there is something to show, then a stack of cards only as tall
+   as what is in it. A heading and one plain card for each thing done for the customer;
+   under them a green card with a tick once the customer's orders have been found; and the
+   handoff card, with a pulsing dot. */
+/* Never taller than the chat beside it: past that, the cards scroll inside the panel. */
+#panel { width: 260px; max-height: 100%; box-sizing: border-box; align-self: flex-start;
+         padding: 16px; overflow-y: auto;
+         display: flex; flex-direction: column; gap: 10px; background: var(--cream);
+         font-size: 14px; line-height: 1.4; animation: arrive 0.25s ease-out; }
+@keyframes arrive { from { opacity: 0; transform: translateX(12px); } }  /* slides in once */
+#panel > * { flex: none; }  /* cards keep their size; the panel scrolls */
+#panel h2 { margin: 2px 0 0 4px; font-family: var(--display); font-size: 17px; }
+#panel ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+#account, #panel li, #handoff { padding: 12px 14px; border-radius: 16px; background: #fff;
+                                box-shadow: 0 2px 8px rgba(27, 27, 31, 0.08); }
+#account { display: flex; align-items: center; gap: 10px; background: #e1f3ee; color: #0f4f41; }
+#account .mark { width: 22px; height: 22px; border-radius: 50%; background: var(--teal);
+                 display: flex; align-items: center; justify-content: center;
+                 font-size: 13px; color: #fff; flex: none; }
+#handoff { background: #fff0d9; color: #5a4300; }
+#handoff strong { display: flex; align-items: center; gap: 8px; }
+#handoff .dot { width: 10px; height: 10px; border-radius: 50%; background: #d08a00;
+                animation: pulse 1.2s ease-in-out infinite; flex: none; }
+#handoff small { display: block; margin-top: 4px; font-size: 12px; }
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); }
+                   50% { opacity: 0.3; transform: scale(0.7); } }
 
 /* ---- A narrow window: everything stacks, and the chat box fills the screen --------------- */
 
@@ -99,4 +188,7 @@ body { margin: 0; font-family: var(--text); background: var(--cream); color: var
   .card { grid-template-columns: 1fr; }
   .facts { grid-template-columns: 1fr; }
   #widget { left: 8px; right: 8px; top: 8px; bottom: 88px; width: auto; height: auto; }
+  #layout { flex-direction: column; }
+  #widget main { flex: 1; width: auto; min-height: 0; }
+  #panel { width: auto; max-height: 30%; align-self: stretch; }
 }
