@@ -1,0 +1,102 @@
+/* The look of the mock Bookly shop, the chat button, and the box the chat opens in.
+   Used by the voice page (voice.html). It changes how things look and nothing else: no
+   rule about refunds, verification or handoff lives here or anywhere in the page.
+
+   The shop is a backdrop. Nothing in it is a link or a button, so the only thing a visitor
+   can press on the shop is the chat button in the corner. */
+
+/* The colours, named once and used everywhere. The orange is the exact background colour
+   of the illustration (reader.jpg), so the picture blends into the top section with no
+   visible edge. */
+:root {
+  --orange: #f9a93a;
+  --coral: #d63b33;   /* buttons and accents; dark enough for white text to be readable */
+  --teal: #17806a;
+  --ink: #1b1b1f;     /* text and small details */
+  --grey: #5f5b57;    /* quieter text */
+  --cream: #fff9f1;   /* the page background */
+  --display: Georgia, "Times New Roman", serif;             /* headlines */
+  --text: -apple-system, "Segoe UI", Helvetica, sans-serif; /* everything else */
+}
+
+body { margin: 0; font-family: var(--text); background: var(--cream); color: var(--ink); }
+
+/* ---- The top section: logo, menu, headline and illustration on orange ------------------ */
+
+/* overflow: hidden trims anything that pokes past the curved bottom edge. */
+.top { background: var(--orange); border-radius: 0 0 56px 56px; overflow: hidden; }
+.bar { display: flex; align-items: center; justify-content: space-between;
+       max-width: 1056px; margin: 0 auto; padding: 24px 32px 0;
+       position: relative; z-index: 1; }  /* keeps the menu in front of the picture */
+.logo { font-family: var(--display); font-weight: 700; font-size: 26px; }
+.menu { display: flex; gap: 28px; font-size: 15px; font-weight: 500; }
+
+.hero { display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: 16px;
+        max-width: 1056px; margin: 0 auto; padding: 0 32px; }
+.hero h1 { margin: 0 0 16px; font-family: var(--display); font-weight: 700;
+           font-size: clamp(38px, 4.6vw, 60px); line-height: 1.05; }
+.hero p { margin: 0 0 28px; max-width: 30em; font-size: 18px; line-height: 1.5; }
+.hero img { display: block; width: 100%; max-width: 560px; height: auto; justify-self: end;
+            margin: -28px 0 -12px; }  /* the picture has its own empty border; tuck it in */
+
+/* The two rounded "buttons" under the headline. They are labels drawn to look like
+   buttons; pressing them does nothing. */
+.pills { display: flex; gap: 12px; flex-wrap: wrap; }
+.pill { padding: 13px 26px; border-radius: 999px; border: 2px solid var(--ink);
+        font-size: 16px; font-weight: 600; }
+.pill.dark { background: var(--ink); color: #fff; }
+
+/* ---- The photo card ---------------------------------------------------------------------- */
+
+.feature { max-width: 1056px; margin: 56px auto 0; padding: 0 32px; }
+.card { display: grid; grid-template-columns: 1.2fr 1fr; background: #fff; overflow: hidden;
+        border-radius: 32px; box-shadow: 0 10px 30px rgba(27, 27, 31, 0.08); }
+.card img { display: block; width: 100%; height: 100%; min-height: 280px; object-fit: cover; }
+.card div { padding: 40px; align-self: center; }
+.card small { color: var(--teal); font-weight: 700; font-size: 13px; letter-spacing: 0.08em;
+              text-transform: uppercase; }
+.card h2 { margin: 10px 0 12px; font-family: var(--display); font-size: 30px; line-height: 1.15; }
+.card p { margin: 0; color: var(--grey); font-size: 16px; line-height: 1.5; }
+
+/* ---- Three short facts. Each one says the same thing as bookly/data/policy.md. ----------- */
+
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px;
+         max-width: 1056px; margin: 28px auto 0; padding: 0 32px; }
+.fact { padding: 24px; border-radius: 24px; background: #fff0d9; }
+.fact:nth-child(2) { background: #fde9e6; }
+.fact:nth-child(3) { background: #e1f3ee; }
+.fact strong { display: block; margin-bottom: 6px; font-family: var(--display); font-size: 20px; }
+.fact span { color: var(--grey); font-size: 15px; line-height: 1.45; }
+
+/* ---- The end of the page ----------------------------------------------------------------- */
+
+.credits { max-width: 1056px; margin: 0 auto; padding: 44px 32px 40px; text-align: center;
+           color: var(--grey); font-size: 13px; line-height: 1.6; }
+
+/* ---- The chat button, fixed to the bottom right corner ----------------------------------- */
+
+#launcher { position: fixed; right: 24px; bottom: 24px; z-index: 20;
+            display: flex; align-items: center; gap: 10px; padding: 14px 22px;
+            border-radius: 999px; border: 3px solid var(--cream); background: var(--coral);
+            color: #fff; font-size: 16px; font-weight: 600; cursor: pointer;
+            box-shadow: 0 8px 24px rgba(27, 27, 31, 0.28); }
+#launcher svg { width: 22px; height: 22px; flex: none; }
+
+/* ---- The box the chat opens in, just above the button ------------------------------------ */
+
+#widget { position: fixed; right: 24px; bottom: 96px; z-index: 10;
+          width: min(780px, calc(100vw - 48px)); height: min(640px, calc(100vh - 120px));
+          border-radius: 24px; overflow: hidden; background: #fff;
+          box-shadow: 0 18px 50px rgba(27, 27, 31, 0.3); }
+#widget[hidden] { display: none; }
+
+/* ---- A narrow window: everything stacks, and the chat box fills the screen --------------- */
+
+@media (max-width: 800px) {
+  .menu { display: none; }
+  .hero { grid-template-columns: 1fr; padding-top: 24px; }
+  .hero img { justify-self: center; max-width: 380px; }
+  .card { grid-template-columns: 1fr; }
+  .facts { grid-template-columns: 1fr; }
+  #widget { left: 8px; right: 8px; top: 8px; bottom: 88px; width: auto; height: auto; }
+}

@@ -5,17 +5,21 @@
      built-in voices). Every rule lives on the server in bookly/web.py and bookly/agent.py;
      what this page sends is text, and it is handled exactly like a typed message.
      This page is separate from the chat page (index.html) so voice can be removed without
-     touching chat. -->
+     touching chat.
+     The conversation sits inside a mock Bookly shop: a backdrop with nothing to press
+     except the chat button in the corner, which shows and hides the chat. The shop's look
+     is in shop.css. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bookly support (voice)</title>
+<title>Bookly</title>
+<link rel="stylesheet" href="/static/shop.css">
 <style>
-  body { margin: 0; font-family: -apple-system, "Segoe UI", sans-serif; background: #f4f1ec; color: #222; }
-  #layout { display: flex; justify-content: center; height: 100vh; }
-  main { flex: 1; max-width: 640px; display: flex; flex-direction: column; background: #fff; }
-  #panel { width: 280px; padding: 16px; border-left: 1px solid #ddd; background: #faf8f4;
+  /* The inside of the chat box. The shop around it is styled in shop.css. */
+  #layout { display: flex; height: 100%; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #fff; }
+  #panel { width: 250px; padding: 16px; border-left: 1px solid #ddd; background: #faf8f4;
            overflow-y: auto; font-size: 14px; line-height: 1.4; }
   #panel h2 { margin: 0 0 12px; font-size: 13px; color: #666; font-weight: 600; }
   #account { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
@@ -38,31 +42,31 @@
   @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); }
                      50% { opacity: 0.3; transform: scale(0.7); } }
   @media (max-width: 800px) {
-    #layout { flex-direction: column; height: auto; }
-    main { height: 75vh; flex: none; }
-    #panel { width: auto; border-left: 0; border-top: 1px solid #ddd; }
+    #layout { flex-direction: column; }
+    #panel { width: auto; max-height: 30%; border-left: 0; border-top: 1px solid #ddd; }
   }
   header { display: flex; align-items: center; justify-content: space-between;
            padding: 12px 16px; border-bottom: 1px solid #ddd; }
-  header h1 { margin: 0; font-size: 18px; }
+  header h2 { margin: 0; font-size: 18px; }
   #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column;
               gap: 10px; }
   .message { max-width: 80%; padding: 10px 14px; border-radius: 14px; line-height: 1.4;
              white-space: pre-wrap; }
-  .customer { align-self: flex-end; background: #1f4e79; color: #fff; }
+  .customer { align-self: flex-end; background: var(--ink); color: #fff; }
   .hearing { opacity: 0.6; }  /* words still being heard, before the button is released */
   .agent { align-self: flex-start; background: #eef1f4; }
   .note { align-self: center; color: #666; font-size: 13px; text-align: center; }
   input { flex: 1; padding: 10px; font-size: 15px; border: 1px solid #bbb; border-radius: 8px; }
-  button { padding: 10px 14px; font-size: 15px; border-radius: 8px; border: 1px solid #1f4e79;
-           background: #1f4e79; color: #fff; cursor: pointer; }
-  #person { background: #fff; color: #1f4e79; }
+  button { padding: 10px 14px; font-size: 15px; border-radius: 8px; border: 1px solid var(--coral);
+           background: var(--coral); color: #fff; cursor: pointer; }
+  #person { background: #fff; color: var(--ink); border-color: var(--ink); }
   #confirm { align-self: flex-start; background: #1d7a46; border-color: #1d7a46; }
   button:disabled, input:disabled { opacity: 0.5; cursor: default; }
   /* The voice controls: one big button to start, then one big button to hold while talking. */
   #voice { padding: 12px 16px; border-top: 1px solid #ddd; display: flex; gap: 8px; }
-  #start, #talk { flex: 1; padding: 16px; font-size: 17px; user-select: none; touch-action: none; }
-  #talk.listening { background: #b3261e; border-color: #b3261e; }
+  #start, #talk { flex: 1; padding: 16px; font-size: 17px; user-select: none; touch-action: none;
+                  background: var(--ink); border-color: var(--ink); }
+  #talk.listening { background: var(--coral); border-color: var(--coral); }
   form { display: flex; gap: 8px; padding: 0 16px 10px; }
   footer { padding: 0 16px 10px; font-size: 13px; display: flex; gap: 12px; align-items: center;
            flex-wrap: wrap; color: #666; }
@@ -70,10 +74,54 @@
 </style>
 </head>
 <body>
+<!-- The mock shop: a backdrop only. None of it is a link or a button. The three facts near
+     the end say the same thing as bookly/data/policy.md, so the page never disagrees with
+     the assistant. -->
+<div id="shop">
+  <div class="top">
+    <div class="bar">
+      <span class="logo">Bookly</span>
+      <span class="menu"><span>New arrivals</span><span>Bestsellers</span><span>Gift cards</span><span>Help</span></span>
+    </div>
+    <div class="hero">
+      <div>
+        <h1>Your next favorite book is already here.</h1>
+        <p>Straight from our shelves to your door.</p>
+        <div class="pills"><span class="pill dark">Browse books</span><span class="pill">This week's picks</span></div>
+      </div>
+      <img src="/static/img/reader.jpg" width="1200" height="1200"
+           alt="Illustration of a person lying on the floor, reading a book beside a plant">
+    </div>
+  </div>
+  <div class="feature">
+    <div class="card">
+      <img src="/static/img/pages.jpg" width="1600" height="1066"
+           alt="Photo of a notebook with its green pages fanned open">
+      <div>
+        <small>This week at Bookly</small>
+        <h2>Staff Picks: What We're Loving Lately</h2>
+        <p>A short list of new releases our booksellers could not put down.</p>
+      </div>
+    </div>
+  </div>
+  <div class="facts">
+    <div class="fact"><strong>30-day returns</strong><span>Return a book within 30 days of the delivery date.</span></div>
+    <div class="fact"><strong>Shipping</strong><span>Standard shipping takes 3 to 7 business days.</span></div>
+    <div class="fact"><strong>Help when you need it</strong><span>Chat with our AI assistant, or ask for a person at any time.</span></div>
+  </div>
+  <div class="credits">
+    Bookly is a fictional bookstore, made for a demo.<br>
+    Illustration by Dani Rota and photo by Karolina Grabowska, from Unsplash. Not for reuse.
+  </div>
+</div>
+
+<!-- The chat box. Hidden until the chat button is pressed; hiding it does not end the
+     conversation. -->
+<div id="widget" hidden>
 <div id="layout">
 <main>
   <header>
-    <h1>Bookly support</h1>
+    <h2>Bookly support</h2>
     <!-- The way out: always on screen, handled by code on the server, never by the model. -->
     <button id="person" type="button" disabled>Talk to a person</button>
   </header>
@@ -108,6 +156,14 @@
   </div>
 </aside>
 </div>
+</div>
+
+<!-- The chat button: the one thing on the shop that can be pressed. -->
+<button id="launcher" type="button" aria-expanded="false" aria-controls="widget">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+       stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
+  <span id="launcher-label">Chat with us</span>
+</button>
 
 <script>
   const messages = document.getElementById("messages");
@@ -118,6 +174,8 @@
   const startButton = document.getElementById("start");
   const talkButton = document.getElementById("talk");
   const voicePicker = document.getElementById("voices");
+  const widget = document.getElementById("widget");      // the chat box
+  const launcher = document.getElementById("launcher");  // the chat button in the corner
 
   let conversationId = null;  // given by the server when Start is pressed
   let closed = false;         // true once the conversation is with a person
@@ -559,6 +617,8 @@
   }
   document.addEventListener("keydown", (event) => {
     if (event.code !== "Space" || event.repeat || typing()) return;
+    // Before Start, or with the chat box closed, a space is just a space.
+    if (widget.hidden || conversationId === null) return;
     event.preventDefault();
     press();
   });
@@ -609,6 +669,26 @@
   personButton.addEventListener("click", () => {
     addLine("note", "You asked to talk to a person.");
     send("/api/person", {});
+  });
+
+  // ---- The chat button: show and hide the chat box ------------------------------------------
+
+  // Hiding the box does not end the conversation: the messages and the panel are still
+  // there when it is opened again. Closing it does stop the microphone and the voice, so
+  // nothing is heard or spoken from a box the customer can't see.
+  launcher.addEventListener("click", () => {
+    const opening = widget.hidden;
+    widget.hidden = !opening;
+    launcher.setAttribute("aria-expanded", String(opening));
+    document.getElementById("launcher-label").textContent = opening ? "Close" : "Chat with us";
+    if (!opening) {
+      stopListening();
+      stopSpeaking();
+    } else if (!startButton.hidden) {
+      startButton.focus();  // Enter or the space bar now presses Start
+    } else {
+      launcher.blur();      // so the space bar means "hold to talk", not "press Close"
+    }
   });
 </script>
 </body>
