@@ -38,7 +38,7 @@ score is recorded and never used to decide anything.
   reply_interrupted                      the customer cut off a spoken reply (browser-reported)
   no_speech                              the microphone was opened but nothing was heard
   mic_blocked                            the browser was refused the microphone
-  holding_phrase                         the page filled a long wait with a fixed holding phrase
+  holding_phrase                         the page said a fixed holding or lookup phrase while waiting
   reply_started                          timing only: how long after a reply arrived the customer
                                          began to hear it (a spoken customer_message also carries
                                          heard_ms: Chrome's wait before handing over the words)

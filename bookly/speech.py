@@ -30,18 +30,24 @@ def for_speech(text: str) -> str:
                   lambda m: " ".join(m.group(1)) + " " + " ".join(m.group(2)), text)
 
 
-def audio_chunks(text: str):
+def audio_chunks(text: str, speed: float = None):
     """Return the MP3 audio of the text being read aloud, piece by piece, or None.
 
     The audio is handed on as Deepgram produces it, so the customer starts hearing the reply
     after the first piece arrives instead of after the whole recording is finished. None
     means no audio could be started (no key, or the call failed).
+
+    speed is how fast the voice talks (1 is normal). Replies leave it alone; the holding
+    phrases are said slower.
     """
     key = config.get_speech_key()
     text = for_speech(text).strip()[:MAX_CHARACTERS]
     if key is None or not text:
         return None
-    query = urllib.parse.urlencode({"model": config.SPEECH_VOICE, "encoding": "mp3"})
+    settings = {"model": config.SPEECH_VOICE, "encoding": "mp3"}
+    if speed is not None:
+        settings["speed"] = speed
+    query = urllib.parse.urlencode(settings)
     request = urllib.request.Request(
         f"{SPEAK_URL}?{query}",
         data=json.dumps({"text": text}).encode("utf-8"),

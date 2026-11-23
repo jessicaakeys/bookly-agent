@@ -189,7 +189,7 @@
     waiting = true;
     updateControls();
     const thinking = addLine("note", "One moment…");
-    holdingTimer = setTimeout(sayHoldingPhrase, HOLD_AFTER_MS);  // only if the reply is slow
+    startFillers(body);
     try {
       const response = await fetch(address, {
         method: "POST",
@@ -197,7 +197,7 @@
         body: JSON.stringify({ conversation_id: conversationId, ...body }),
       });
       const data = await response.json();
-      clearTimeout(holdingTimer);
+      stopFillers();
       thinking.remove();
       if (!response.ok) {
         addLine("note", data.error || "Something went wrong. Please try again.");
@@ -211,7 +211,7 @@
         holdingFinished.then(() => { if (number === speechNumber) speak(data.reply); });
       }
     } catch (error) {
-      clearTimeout(holdingTimer);
+      stopFillers();
       thinking.remove();
       addLine("note", "Something went wrong. Please try again.");
     }
@@ -221,12 +221,12 @@
 
   // Tell the server about something only the browser can know. It is written into the
   // conversation's record; nothing else depends on it, so a failure here is ignored.
-  function report(type, reason, ms) {
+  function report(type, reason, ms, phrase) {
     if (conversationId === null) return;
     fetch("/api/voice/event", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversation_id: conversationId, type: type, reason: reason, ms: ms }),
+      body: JSON.stringify({ conversation_id: conversationId, type: type, reason: reason, ms: ms, phrase: phrase }),
     }).catch(() => {});
   }
 
@@ -352,40 +352,81 @@
     audio.play().catch(useBrowserVoice);
   }
 
-  // Holding phrases. When a reply takes longer than HOLD_AFTER_MS, the page says a short
-  // filler ("One moment.") so the customer is not left in silence. The wording is a fixed
-  // list from the server, used in turn so the same one is not heard twice running. It does
-  // not make the reply any faster; the reply starts once the filler has finished.
-  const HOLD_AFTER_MS = 1500;  // an assumption, tuned by ear
-  let holdingPhrases = [];     // the fixed wording, from the server
-  let holdingAudio = [];       // the same phrases as audio in the better voice, kept ready
-  let nextHolding = 0;
+  // Fillers: short fixed phrases said while the customer waits, so there is no dead silence.
+  // The wording comes from the server; the page only picks the next one in the list, so the
+  // same one is not heard twice running. At most one is said per turn, and the reply starts
+  // once it has finished. A filler does not make the reply any faster.
+  //   Lookup phrases ("Let me check that."): said only once the server reports that a
+  //     lookup has really started in this turn. The page asks a few times a second.
+  //   General fillers ("Okay, so,"): said if a turn with no lookup runs past HOLD_AFTER_MS.
+  const HOLD_AFTER_MS = 2000;   // an assumption, tuned by ear
+  const ASK_EVERY_MS = 250;     // how often the page asks whether a lookup has started
+  let phrases = [];             // every phrase: the general fillers, then the lookup phrases
+  let phraseAudio = [];         // the same phrases as audio in the better voice, kept ready
+  let generalCount = 0;         // how many of them are general fillers
+  let nextGeneral = 0;
+  let nextLookup = 0;
+  let turnNumber = 0;           // counts spoken turns
   let holdingTimer = null;
+  let lookupTimer = null;
   let holdingPlayer = null;
   let holdingFinished = Promise.resolve();  // settles when the filler has been said
 
-  function loadHoldingPhrases(phrases) {
-    holdingPhrases = phrases || [];
-    nextHolding = Math.floor(Math.random() * holdingPhrases.length);  // a different start each time
+  function loadPhrases(general, lookup) {
+    general = general || [];
+    lookup = lookup || [];
+    phrases = general.concat(lookup);
+    generalCount = general.length;
+    nextGeneral = Math.floor(Math.random() * general.length);  // a different start each time
+    nextLookup = Math.floor(Math.random() * lookup.length);
     if (!betterVoice) return;
-    holdingPhrases.forEach(async (phrase, i) => {
+    phrases.forEach(async (phrase, i) => {
       try {
         const response = await fetch("/api/voice/phrase?n=" + i);
-        if (response.status === 200) holdingAudio[i] = await response.blob();
+        if (response.status === 200) phraseAudio[i] = await response.blob();
       } catch (error) { /* this phrase is simply not used */ }
     });
   }
 
-  function sayHoldingPhrase() {
-    if (!holdingPhrases.length) return;
-    const i = nextHolding;
-    nextHolding = (nextHolding + 1) % holdingPhrases.length;
+  // Called when a request is sent. body.turn is set only for a spoken turn.
+  function startFillers(body) {
+    holdingTimer = setTimeout(() => {
+      stopFillers();
+      if (generalCount) {
+        sayPhrase(nextGeneral);
+        nextGeneral = (nextGeneral + 1) % generalCount;
+      }
+    }, HOLD_AFTER_MS);
+    const lookupCount = phrases.length - generalCount;
+    if (body.turn === undefined || !lookupCount) return;
+    const address = "/api/voice/lookup?conversation_id=" + encodeURIComponent(conversationId) +
+                    "&turn=" + body.turn;
+    lookupTimer = setInterval(async () => {
+      const mine = lookupTimer;
+      try {
+        const data = await (await fetch(address)).json();
+        if (!data.started || lookupTimer !== mine) return;  // not yet, or the turn is over
+        stopFillers();
+        sayPhrase(generalCount + nextLookup);
+        nextLookup = (nextLookup + 1) % lookupCount;
+      } catch (error) { /* ask again next time */ }
+    }, ASK_EVERY_MS);
+  }
+
+  // Called when the reply arrives or a filler has been chosen: no more fillers this turn.
+  function stopFillers() {
+    clearTimeout(holdingTimer);
+    clearInterval(lookupTimer);
+    lookupTimer = null;
+  }
+
+  function sayPhrase(i) {
     if (!betterVoice) {
-      report("holding_phrase");
-      speakWithBrowser(holdingPhrases[i]);  // the browser voice says the reply after it, in order
-    } else if (holdingAudio[i]) {
-      report("holding_phrase");
-      const player = new Audio(URL.createObjectURL(holdingAudio[i]));
+      report("holding_phrase", undefined, undefined, i);
+      speakWithBrowser(phrases[i]);  // the browser voice says the reply after it, in order
+    } else if (phraseAudio[i]) {
+      report("holding_phrase", undefined, undefined, i);
+      const player = new Audio(URL.createObjectURL(phraseAudio[i]));
       holdingPlayer = player;
       holdingFinished = new Promise((resolve) => {
         for (const ending of ["ended", "pause", "error"]) player.addEventListener(ending, resolve);
@@ -399,7 +440,7 @@
     const playing = recording !== null && !recording.ended;
     const wasSpeaking = playing || speechSynthesis.speaking || speechSynthesis.pending;
     speechNumber++;
-    clearTimeout(holdingTimer);
+    stopFillers();
     if (holdingPlayer) { holdingPlayer.pause(); holdingPlayer = null; }
     if (recording) { recording.pause(); recording = null; }
     speechSynthesis.cancel();
@@ -472,6 +513,7 @@
         const scores = heardFinal.map((piece) => piece.confidence).filter((n) => n > 0);
         addLine("customer", text);
         send("/api/voice/turn", {
+          turn: ++turnNumber,  // lets the page ask whether a lookup has started in this turn
           text: text,
           confidence: scores.length ? Math.min(...scores) : null,
           heard_ms: heardMs,
@@ -540,7 +582,7 @@
       talkButton.hidden = false;
       betterVoice = data.better_voice;
       if (betterVoice) document.getElementById("voice-label").textContent = "Backup voice";
-      loadHoldingPhrases(data.holding_phrases);
+      loadPhrases(data.holding_phrases, data.lookup_phrases);
       addLine("agent", data.opening_line);
       speak(data.opening_line);
       if (!Recognition) {

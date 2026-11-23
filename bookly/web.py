@@ -12,7 +12,8 @@ Voice (rung 8) adds a second page and three requests, all in one block near the 
   POST /api/voice/turn   one spoken customer message (already turned into text by the browser)
   POST /api/voice/event  the browser reports something only it can know (speech cut off,
                          nothing heard, microphone refused)
-  GET  /api/voice/phrase audio of one fixed holding phrase ("One moment."), by number
+  GET  /api/voice/phrase audio of one fixed holding phrase ("Okay, so,"), by number
+  GET  /api/voice/lookup whether a lookup has started in the spoken turn still running
   GET  /api/voice/speech audio of the agent's latest reply in a better voice, if a Deepgram
                          key is set (see bookly/speech.py); otherwise the browser's voice is used
 
@@ -29,7 +30,8 @@ import time
 from flask import Flask, Response, jsonify, request
 
 from bookly import config, speech, uat_log
-from bookly.agent import HOLDING_PHRASES, VOICE_OPENING_LINE, handle_turn
+from bookly.agent import (HOLDING_PHRASES, LOOKUP_PHRASES, LOOKUP_TOOLS, VOICE_OPENING_LINE,
+                          handle_turn)
 from bookly.events import Event
 from bookly.panel import customer_panel
 from bookly.state import State, is_voice, phase
@@ -69,7 +71,7 @@ def confirm():
     return _run_turn(data.get("conversation_id"), "", button="confirm")
 
 
-def _run_turn(conversation_id, text, button, spoken=None):
+def _run_turn(conversation_id, text, button, spoken=None, on_tool=None):
     with one_turn_at_a_time:
         if conversation_id is None:
             # The first message of a conversation: the server makes up the id.
@@ -80,7 +82,7 @@ def _run_turn(conversation_id, text, button, spoken=None):
             return jsonify(error="This conversation has expired. Please start a new one."), 404
 
         result = handle_turn(conversations[conversation_id], text, client=client, button=button,
-                             spoken=spoken)
+                             spoken=spoken, on_tool=on_tool)
         conversations[conversation_id] = result.state
 
         # The full record goes to the test log, never to the customer's page.
@@ -126,7 +128,8 @@ def voice_start():
         conversations[conversation_id] = State(events=(started,))
         uat_log.write(conversation_id, [started])
     return jsonify(conversation_id=conversation_id, opening_line=VOICE_OPENING_LINE,
-                   better_voice=speech.enabled(), holding_phrases=list(HOLDING_PHRASES))
+                   better_voice=speech.enabled(), holding_phrases=list(HOLDING_PHRASES),
+                   lookup_phrases=list(LOOKUP_PHRASES))
 
 
 def _whole_number(value):
@@ -158,7 +161,30 @@ def voice_turn():
     spoken = {"confidence": None if confidence is None else round(confidence, 2)}
     if (heard_ms := _whole_number(data.get("heard_ms"))) is not None:
         spoken["heard_ms"] = heard_ms  # timing only: Chrome's wait before handing over the words
-    return _run_turn(conversation_id, text, button=None, spoken=spoken)
+    # The page numbers its spoken turns. When a lookup tool starts, that number is noted so
+    # the page can find out, while it is still waiting, that a lookup is really running.
+    turn = _whole_number(data.get("turn"))
+
+    def note_lookup(tool_name):
+        if tool_name in LOOKUP_TOOLS and turn is not None:
+            lookup_started[conversation_id] = turn
+
+    return _run_turn(conversation_id, text, button=None, spoken=spoken, on_tool=note_lookup)
+
+
+lookup_started = {}  # conversation id -> the number of the spoken turn in which a lookup began
+
+
+@app.get("/api/voice/lookup")
+def voice_lookup():
+    """Has a lookup started in this spoken turn? The page asks while it waits for the reply.
+
+    It answers from a note made when the tool was started, so "Let me check that" is said
+    only when a lookup is really running. It does not wait for the turn to finish.
+    """
+    turn = request.args.get("turn", type=int)
+    started = turn is not None and lookup_started.get(request.args.get("conversation_id")) == turn
+    return jsonify(started=started)
 
 
 @app.post("/api/voice/event")
@@ -173,6 +199,10 @@ def voice_event():
         details = {"reason": reason} if isinstance(reason, str) and reason in LISTEN_ERRORS else {}
         if (ms := _whole_number(data.get("ms"))) is not None:
             details["ms"] = ms
+        # Which holding phrase was said: the page sends its number, the log gets the wording.
+        number = _whole_number(data.get("phrase"))
+        if kind == "holding_phrase" and number is not None and number < len(ALL_PHRASES):
+            details["phrase"] = ALL_PHRASES[number]
         _record(conversation_id, Event(kind, {"reported_by": "browser", **details}))
     return jsonify(ok=True)
 
@@ -226,7 +256,10 @@ def voice_speech():
     return Response(audio, mimetype="audio/mpeg")
 
 
-_phrase_audio = {}  # holding phrase number -> its audio, made once and kept
+# The page asks for a phrase by its number in this one list: the general fillers first, then
+# the lookup phrases.
+ALL_PHRASES = HOLDING_PHRASES + LOOKUP_PHRASES
+_phrase_audio = {}  # phrase number -> its audio, made once and kept
 
 
 @app.get("/api/voice/phrase")
@@ -236,10 +269,13 @@ def voice_phrase():
     The browser asks by number, so only the phrases worded in bookly/agent.py can be spoken.
     """
     number = request.args.get("n", type=int)
-    if number is None or not 0 <= number < len(HOLDING_PHRASES):
+    if number is None or not 0 <= number < len(ALL_PHRASES):
         return jsonify(error="No such phrase."), 404
     if number not in _phrase_audio:
-        pieces = speech.audio_chunks(HOLDING_PHRASES[number]) if speech.enabled() else None
+        pieces = None
+        if speech.enabled():
+            phrase = ALL_PHRASES[number]
+            pieces = speech.audio_chunks(phrase, speed=config.HOLDING_PHRASE_SPEEDS.get(phrase))
         if pieces is None:
             return "", 204  # no better voice: the page uses the browser's voice
         _phrase_audio[number] = b"".join(pieces)

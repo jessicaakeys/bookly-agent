@@ -136,8 +136,16 @@ VOICE_OPENING_LINE = ("Hi, this is Bookly's AI assistant. You can ask for a pers
                       "time. How can I help?")
 
 # Short fillers the voice page says, in turn, when a reply is taking a while. Fixed wording,
-# chosen by code. None of them claims that anything is being done or has been found.
-HOLDING_PHRASES = ("One moment.", "Just a second.", "Bear with me.", "Give me a moment.")
+# chosen by code. Each is a neutral opening word that the reply can follow straight away.
+# None promises a wait ("One moment"), an action ("Let me check") or a yes ("Sure").
+# The comma keeps the voice from dropping as if the sentence had ended.
+HOLDING_PHRASES = ("Okay, so,", "Alright, so,")
+
+# Said instead when the agent has really started looking something up. These do claim an
+# action, so the voice page may say one only after the server reports that one of
+# LOOKUP_TOOLS is running in this turn. Never on a timer, and never for a handoff or an offer.
+LOOKUP_PHRASES = ("Let me check that.", "Let me look that up.", "Checking that now.")
+LOOKUP_TOOLS = ("lookup_order", "search_policy", "check_return_eligibility")
 
 # Added to the prompt in a voice conversation only.
 VOICE_NOTE = """This conversation is spoken: your reply is read aloud to the customer, and their \
@@ -228,7 +236,7 @@ def _run_confirmed_refund(offer: dict, events, new_events: list, via: str,
 
 
 def handle_turn(state: State, user_text: str, client=None, button: str = None,
-                spoken: dict = None) -> TurnResult:
+                spoken: dict = None, on_tool=None) -> TurnResult:
     """Take the state plus one customer message; return the reply, the events, the new state.
 
     button is None for a typed message, "person" for the "Talk to a person" button, or
@@ -238,6 +246,10 @@ def handle_turn(state: State, user_text: str, client=None, button: str = None,
     spoken is None for a typed message. For a spoken one it is {"confidence": a number or
     None}: the browser's score for how sure it was of the words. Code records the score and
     never acts on it; a spoken message goes through exactly the same rules as a typed one.
+
+    on_tool, if given, is called with a tool's name just before code runs it. It is a notice
+    only (the voice page uses it to say "Let me check that" while a lookup runs); it cannot
+    change what the turn does.
     """
     heard = None
     if spoken is not None:
@@ -373,6 +385,8 @@ def handle_turn(state: State, user_text: str, client=None, button: str = None,
                 )
                 result = {"ok": False, "message": "That tool is not available right now."}
             else:
+                if on_tool is not None:
+                    on_tool(tool_use.name)
                 result, tool_events = run_tool(tool_use.name, tool_use.input, current())
                 new_events.extend(tool_events)
             results.append(

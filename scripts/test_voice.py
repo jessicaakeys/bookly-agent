@@ -9,7 +9,8 @@ import tempfile
 from pathlib import Path
 
 from bookly import payments, web
-from bookly.agent import HOLDING_PHRASES, VOICE_NOTE, VOICE_OPENING_LINE, handle_turn
+from bookly.agent import (HOLDING_PHRASES, LOOKUP_PHRASES, LOOKUP_TOOLS, VOICE_NOTE,
+                          VOICE_OPENING_LINE, handle_turn)
 from bookly.events import Event
 from bookly.panel import customer_panel
 from bookly.state import State, is_voice, phase
@@ -115,7 +116,7 @@ def test_panel_ignores_voice_events():
 def _no_speech_service():
     """Tests never call the real speech service, whatever is in .env."""
     web.config.get_speech_key = lambda: None
-    web.speech.audio_chunks = lambda text: None
+    web.speech.audio_chunks = lambda text, speed=None: None
 
 
 def _browser(responses):
@@ -257,15 +258,68 @@ def test_holding_phrases_are_fixed_wording_asked_for_by_number():
     assert browser.get("/api/voice/phrase?n=0").status_code == 204  # no key: browser voice
     made = []
     web.config.get_speech_key = lambda: "a-key"
-    web.speech.audio_chunks = lambda text: made.append(text) or iter([b"mp3"])
+    web.speech.audio_chunks = lambda text, speed=None: made.append((text, speed)) or iter([b"mp3"])
     web._phrase_audio.clear()
     assert browser.get("/api/voice/phrase?n=1").data == b"mp3"
     assert browser.get("/api/voice/phrase?n=1").data == b"mp3"
-    assert made == [HOLDING_PHRASES[1]]  # made once, then kept
+    assert made == [(HOLDING_PHRASES[1], web.config.HOLDING_PHRASE_SPEEDS.get(HOLDING_PHRASES[1]))]  # made once, then kept
+    browser.get("/api/voice/phrase?n=0")
+    assert made[-1][1] < 1  # a short general filler is drawn out
     for bad in ("99", "-1", "x", ""):
         assert browser.get("/api/voice/phrase?n=" + bad).status_code == 404
     cid = start["conversation_id"]
     assert browser.post("/api/voice/event", json={"conversation_id": cid, "type": "holding_phrase"}).status_code == 200
+    for sent in (1, 99):  # the log names the phrase by its number; a number off the list is dropped
+        browser.post("/api/voice/event", json={"conversation_id": cid, "type": "holding_phrase", "phrase": sent})
+    said = [e.payload.get("phrase") for e in web.conversations[cid].events if e.type == "holding_phrase"]
+    assert said == [None, HOLDING_PHRASES[1], None]
+    web._phrase_audio.clear()
+
+
+# --- lookup phrases: "Let me check that" only when a lookup is really running -----------------
+def test_on_tool_is_told_when_a_tool_starts_and_changes_nothing():
+    answers = lambda: FakeClient([_tool_use("BK1042", "94110"), _text("How can I help?")])
+    told = []
+    with_notice = handle_turn(VOICE_START, "order BK1042, zip 94110", client=answers(),
+                              spoken={"confidence": 0.9}, on_tool=told.append)
+    without = handle_turn(VOICE_START, "order BK1042, zip 94110", client=answers(),
+                          spoken={"confidence": 0.9})
+    assert told == ["lookup_order"] and "lookup_order" in LOOKUP_TOOLS
+    assert with_notice.reply == without.reply and kinds(with_notice) == kinds(without)
+
+
+def _lookup_started(browser, cid, turn):
+    return browser.get(f"/api/voice/lookup?conversation_id={cid}&turn={turn}").get_json()["started"]
+
+
+def test_page_learns_a_lookup_started_only_for_the_turn_it_happened_in():
+    browser = _browser([_tool_use("BK1042", "94110"), _text("How can I help?"), _text("Hello.")])
+    start = browser.post("/api/voice/start").get_json()
+    cid = start["conversation_id"]
+    assert start["lookup_phrases"] == list(LOOKUP_PHRASES)
+    assert not _lookup_started(browser, cid, 1)  # nothing has run yet
+    browser.post("/api/voice/turn", json={"conversation_id": cid, "turn": 1, "text": "order BK1042, zip 94110"})
+    assert _lookup_started(browser, cid, 1)
+    assert not _lookup_started(browser, cid, 2)  # the next turn starts with no lookup
+    browser.post("/api/voice/turn", json={"conversation_id": cid, "turn": 2, "text": "hello"})
+    assert not _lookup_started(browser, cid, 2)  # no tool ran, so no lookup phrase
+    assert not _lookup_started(browser, "someone-else", 1)
+    assert not browser.get(f"/api/voice/lookup?conversation_id={cid}").get_json()["started"]
+
+
+def test_lookup_phrases_are_fixed_wording_at_normal_speed_and_named_in_the_log():
+    browser = _browser([])
+    cid = browser.post("/api/voice/start").get_json()["conversation_id"]
+    made = []
+    web.config.get_speech_key = lambda: "a-key"
+    web.speech.audio_chunks = lambda text, speed=None: made.append((text, speed)) or iter([b"mp3"])
+    web._phrase_audio.clear()
+    first_lookup = len(HOLDING_PHRASES)
+    assert browser.get(f"/api/voice/phrase?n={first_lookup}").data == b"mp3"
+    assert made == [(LOOKUP_PHRASES[0], None)]  # a full sentence is not slowed down
+    assert browser.get(f"/api/voice/phrase?n={first_lookup + len(LOOKUP_PHRASES)}").status_code == 404
+    browser.post("/api/voice/event", json={"conversation_id": cid, "type": "holding_phrase", "phrase": first_lookup})
+    assert web.conversations[cid].events[-1].payload["phrase"] == LOOKUP_PHRASES[0]
     web._phrase_audio.clear()
 
 
