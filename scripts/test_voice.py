@@ -9,8 +9,8 @@ import tempfile
 from pathlib import Path
 
 from bookly import payments, web
-from bookly.agent import (HOLDING_PHRASES, LOOKUP_PHRASES, LOOKUP_TOOLS, VOICE_NOTE,
-                          VOICE_OPENING_LINE, handle_turn)
+from bookly.agent import (HOLDING_PHRASES, LOOKUP_PHRASES, LOOKUP_TOOLS, VOICE_HANDOFF_NOTE,
+                          VOICE_NOTE, VOICE_OPENING_LINE, handle_turn)
 from bookly.events import Event
 from bookly.panel import customer_panel
 from bookly.state import State, is_voice, phase
@@ -85,6 +85,15 @@ def test_voice_note_is_in_the_prompt_only_for_voice():
     assert voice_prompt == chat_prompt + "\n\n" + VOICE_NOTE  # the note is the only difference
     assert VOICE_OPENING_LINE in VOICE_NOTE and VOICE_NOTE not in chat_prompt
     assert voice_client.requests[0]["tools"] == chat_client.requests[0]["tools"]  # same menu
+
+
+def test_closing_message_gets_a_length_limit_only_in_voice():
+    voice_client, chat_client = FakeClient([_text("Passed on.")]), FakeClient([_text("Passed on.")])
+    _say(VOICE_START, "I want to talk to a person", voice_client)
+    handle_turn(State(), "I want to talk to a person", client=chat_client)
+    chat_prompt, voice_prompt = chat_client.requests[0]["system"], voice_client.requests[0]["system"]
+    assert voice_prompt == chat_prompt + "\n\n" + VOICE_HANDOFF_NOTE  # the only difference
+    assert "under 50 words" in VOICE_HANDOFF_NOTE
 
 
 def test_chat_conversation_is_unchanged():

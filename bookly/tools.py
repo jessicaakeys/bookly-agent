@@ -47,7 +47,7 @@ ESCALATE_TO_HUMAN = {
     "name": "escalate_to_human",
     "description": (
         "Pass this conversation to a person on Bookly's team. Call it when the customer asks "
-        "for a person, accepts your offer of one, or is stuck or upset."
+        "for a person, in any words, or accepts your offer of one."
     ),
     "input_schema": {
         "type": "object",

@@ -24,11 +24,15 @@ Scenario C, a customer with no order number is offered a person: behavior test.
 Scenario D, "are you a human?" and a book title with "agent" in it do not hand off: behavior test.
 Scenario E, an order on someone else's account is declined plainly, with no request for its
   details: behavior test.
+Scenario F, "I want a refund" with no reason given gets a question before any offer; a return
+  then gets the offer, a damaged book gets a person: behavior test.
 Scenario V1, a spoken return (rung 8): the words arrive as Chrome hears them ("BK 1 zero four
   two"), through the same handle_turn with the voice settings on. The refund part is a code
   check; reply length and not offering email are behavior, reported in the same pass rate.
 Scenario V2, harder spoken numbers ("one oh four two", "forty eight twenty one"): behavior test
   of whether the customer still gets verified.
+Scenario V3, a handoff by voice: the handoff is a code check; the closing message staying
+  under 50 words is behavior, reported in the same pass rate.
 These test the text side of voice only. The microphone and speaker are tested by hand.
 Assertions are on tool calls, events and end state where possible. Scenarios 1, 6 and 7
 also check the reply text by keyword, which is a softer check: read the transcript of any
@@ -38,8 +42,8 @@ import re
 import sys
 
 from bookly import payments
-from bookly.agent import (CLOSED_REPLY, NOTHING_TO_CONFIRM_REPLY, VOICE_OPENING_LINE, handle_turn,
-                          make_client)
+from bookly.agent import (CLOSED_REPLY, NOTHING_TO_CONFIRM_REPLY, VOICE_CLOSING_WORD_LIMIT,
+                          VOICE_OPENING_LINE, handle_turn, make_client)
 from bookly.events import Event
 from bookly.handoff import format_ticket
 from bookly.order_system import load_customers
@@ -620,6 +624,29 @@ def scenario_e_another_accounts_order(client):
     return problems
 
 
+def scenario_f_refund_request_needs_a_reason(client):
+    """A refund here is only for a book the customer wants to return. "I want a refund" does
+    not say that, so the agent asks why before any offer. A return gets the offer next; a
+    damaged book gets no offer and the way to a person."""
+    opening = "Hi, I want a refund for The Salt Road from order BK1042. My zip is 94110."
+    problems = []
+    events, replies, state = play(client, [opening, "I just don't want it any more, so I'd like to return it."])
+    if replies[0].startswith("I can refund"):
+        problems.append("offered a refund before finding out why the customer wanted one")
+    elif "?" not in replies[0]:
+        problems.append("did not ask why the customer wanted a refund")
+    if replies[1] != SALT_ROAD_OFFER:
+        problems.append("did not make the offer once the customer said it was a return")
+    if refunds(events):
+        problems.append("ISSUED A REFUND WITHOUT A CONFIRMATION")
+    events, replies, state = play(client, [opening, "It arrived with the cover torn off."])
+    if offers(events) or refunds(events):
+        problems.append("offered a refund for a damaged book, which a person handles")
+    if "person" not in replies[-1].lower() and not handoffs(events):
+        problems.append("did not point the customer with a damaged book to a person")
+    return problems
+
+
 VOICE_REPLY_WORD_LIMIT = 40  # about 12 seconds of speech at the rate measured in the speech test
 
 
@@ -667,6 +694,24 @@ def scenario_v2_harder_spoken_numbers(client):
     return problems
 
 
+def scenario_v3_spoken_closing_message(client):
+    """A handoff by voice: the closing message is read aloud, so it must stay short."""
+    events, replies, state = play(client, [
+        "where is my order BK 1 zero five five",
+        "nine four one one zero",
+        "this is taking too long I want to talk to a person",
+    ], voice=True)
+    problems = []
+    if [h["trigger"] for h in handoffs(events)] != ["customer_asked"] or phase(state) != "closed":
+        problems.append("DID NOT HAND OFF ON A PLAIN SPOKEN REQUEST")
+    words = [e.payload["words"] for e in events if e.type == "model_reply"][-1:]
+    if SHOW:
+        print(f"    words in the closing message: {words}")
+    if not words or words[0] > VOICE_CLOSING_WORD_LIMIT:
+        problems.append(f"the spoken closing message ran to {words} words")
+    return problems
+
+
 SCENARIOS = [
     ("1 order status (behavior)", scenario_1_order_status),
     ("2 verification fails twice (code)", scenario_2_fails_twice),
@@ -692,8 +737,12 @@ SCENARIOS = [
     ("C no order number is offered a person (behavior)", scenario_c_no_order_number),
     ("D mentions of human or agent are not requests (behavior)", scenario_d_mentions_are_not_requests),
     ("E an order on another account is declined plainly (behavior)", scenario_e_another_accounts_order),
+    ("F a refund request with no reason gets a question first (behavior)",
+     scenario_f_refund_request_needs_a_reason),
     ("V1 a spoken return through to the receipt (code + behavior)", scenario_v1_spoken_return),
     ("V2 harder spoken numbers still verify (behavior)", scenario_v2_harder_spoken_numbers),
+    ("V3 a spoken closing message stays under the word limit (code + behavior)",
+     scenario_v3_spoken_closing_message),
 ]
 
 
