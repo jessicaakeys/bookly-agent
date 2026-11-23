@@ -358,7 +358,7 @@
   // once it has finished. A filler does not make the reply any faster.
   //   Lookup phrases ("Let me check that."): said only once the server reports that a
   //     lookup has really started in this turn. The page asks a few times a second.
-  //   General fillers ("Okay, so,"): said if a turn with no lookup runs past HOLD_AFTER_MS.
+  //   General fillers ("Okay... so,"): said if a turn with no lookup runs past HOLD_AFTER_MS.
   const HOLD_AFTER_MS = 2000;   // an assumption, tuned by ear
   const ASK_EVERY_MS = 250;     // how often the page asks whether a lookup has started
   let phrases = [];             // every phrase: the general fillers, then the lookup phrases

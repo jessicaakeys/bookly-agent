@@ -12,7 +12,7 @@ Voice (rung 8) adds a second page and three requests, all in one block near the 
   POST /api/voice/turn   one spoken customer message (already turned into text by the browser)
   POST /api/voice/event  the browser reports something only it can know (speech cut off,
                          nothing heard, microphone refused)
-  GET  /api/voice/phrase audio of one fixed holding phrase ("Okay, so,"), by number
+  GET  /api/voice/phrase saved recording of one fixed holding phrase ("Okay... so,"), by number
   GET  /api/voice/lookup whether a lookup has started in the spoken turn still running
   GET  /api/voice/speech audio of the agent's latest reply in a better voice, if a Deepgram
                          key is set (see bookly/speech.py); otherwise the browser's voice is used
@@ -259,27 +259,23 @@ def voice_speech():
 # The page asks for a phrase by its number in this one list: the general fillers first, then
 # the lookup phrases.
 ALL_PHRASES = HOLDING_PHRASES + LOOKUP_PHRASES
-_phrase_audio = {}  # phrase number -> its audio, made once and kept
 
 
 @app.get("/api/voice/phrase")
 def voice_phrase():
-    """Audio of one fixed holding phrase in the better voice, for the page to keep ready.
+    """The saved recording of one fixed holding phrase, for the page to keep ready.
 
     The browser asks by number, so only the phrases worded in bookly/agent.py can be spoken.
+    The recordings are files in bookly/voice_clips, chosen by ear, so the same audio plays
+    every time. They are in the better voice, so they are used only when that voice is on.
     """
     number = request.args.get("n", type=int)
     if number is None or not 0 <= number < len(ALL_PHRASES):
         return jsonify(error="No such phrase."), 404
-    if number not in _phrase_audio:
-        pieces = None
-        if speech.enabled():
-            phrase = ALL_PHRASES[number]
-            pieces = speech.audio_chunks(phrase, speed=config.HOLDING_PHRASE_SPEEDS.get(phrase))
-        if pieces is None:
-            return "", 204  # no better voice: the page uses the browser's voice
-        _phrase_audio[number] = b"".join(pieces)
-    return Response(_phrase_audio[number], mimetype="audio/mpeg")
+    clip = speech.saved_clip(ALL_PHRASES[number]) if speech.enabled() else None
+    if clip is None:
+        return "", 204  # the page says the phrase with the browser's voice
+    return Response(clip, mimetype="audio/mpeg")
 
 
 def main() -> None:

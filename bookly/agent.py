@@ -138,8 +138,9 @@ VOICE_OPENING_LINE = ("Hi, this is Bookly's AI assistant. You can ask for a pers
 # Short fillers the voice page says, in turn, when a reply is taking a while. Fixed wording,
 # chosen by code. Each is a neutral opening word that the reply can follow straight away.
 # None promises a wait ("One moment"), an action ("Let me check") or a yes ("Sure").
-# The comma keeps the voice from dropping as if the sentence had ended.
-HOLDING_PHRASES = ("Okay, so,", "Alright, so,")
+# The dots draw out the first word; the comma keeps the voice from dropping as if the
+# sentence had ended.
+HOLDING_PHRASES = ("Okay... so,", "Alright... so,")
 
 # Said instead when the agent has really started looking something up. These do claim an
 # action, so the voice page may say one only after the server reports that one of

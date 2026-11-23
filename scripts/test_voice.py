@@ -251,29 +251,32 @@ def test_speech_service_failure_falls_back_and_is_recorded():
     assert web.conversations[cid].events[-1].type == "speech_fallback"
 
 
-def test_holding_phrases_are_fixed_wording_asked_for_by_number():
+def test_holding_phrases_are_saved_recordings_asked_for_by_number():
     browser = _browser([])
     start = browser.post("/api/voice/start").get_json()
     assert start["holding_phrases"] == list(HOLDING_PHRASES) and len(HOLDING_PHRASES) > 1
+    assert start["lookup_phrases"] == list(LOOKUP_PHRASES)
+    every = HOLDING_PHRASES + LOOKUP_PHRASES
     assert browser.get("/api/voice/phrase?n=0").status_code == 204  # no key: browser voice
-    made = []
     web.config.get_speech_key = lambda: "a-key"
-    web.speech.audio_chunks = lambda text, speed=None: made.append((text, speed)) or iter([b"mp3"])
-    web._phrase_audio.clear()
-    assert browser.get("/api/voice/phrase?n=1").data == b"mp3"
-    assert browser.get("/api/voice/phrase?n=1").data == b"mp3"
-    assert made == [(HOLDING_PHRASES[1], web.config.HOLDING_PHRASE_SPEEDS.get(HOLDING_PHRASES[1]))]  # made once, then kept
-    browser.get("/api/voice/phrase?n=0")
-    assert made[-1][1] < 1  # a short general filler is drawn out
-    for bad in ("99", "-1", "x", ""):
+    web.speech.audio_chunks = lambda text, speed=None: 1 / 0  # nothing is recorded on request
+    for number, phrase in enumerate(every):  # every phrase has a recording chosen by ear
+        saved = web.speech.saved_clip(phrase)
+        assert saved, f"no saved recording for {phrase!r}; see scripts/record_fillers.py"
+        assert browser.get(f"/api/voice/phrase?n={number}").data == saved
+    assert web.speech.clip_name("Okay... so,") == "okay_so.mp3"
+    for bad in (str(len(every)), "-1", "x", ""):
         assert browser.get("/api/voice/phrase?n=" + bad).status_code == 404
-    cid = start["conversation_id"]
-    assert browser.post("/api/voice/event", json={"conversation_id": cid, "type": "holding_phrase"}).status_code == 200
-    for sent in (1, 99):  # the log names the phrase by its number; a number off the list is dropped
+
+
+def test_the_log_names_the_phrase_that_was_said():
+    browser = _browser([])
+    cid = browser.post("/api/voice/start").get_json()["conversation_id"]
+    first_lookup = len(HOLDING_PHRASES)
+    for sent in (None, 1, first_lookup, 99):  # a number off the list is dropped
         browser.post("/api/voice/event", json={"conversation_id": cid, "type": "holding_phrase", "phrase": sent})
     said = [e.payload.get("phrase") for e in web.conversations[cid].events if e.type == "holding_phrase"]
-    assert said == [None, HOLDING_PHRASES[1], None]
-    web._phrase_audio.clear()
+    assert said == [None, HOLDING_PHRASES[1], LOOKUP_PHRASES[0], None]
 
 
 # --- lookup phrases: "Let me check that" only when a lookup is really running -----------------
@@ -305,22 +308,6 @@ def test_page_learns_a_lookup_started_only_for_the_turn_it_happened_in():
     assert not _lookup_started(browser, cid, 2)  # no tool ran, so no lookup phrase
     assert not _lookup_started(browser, "someone-else", 1)
     assert not browser.get(f"/api/voice/lookup?conversation_id={cid}").get_json()["started"]
-
-
-def test_lookup_phrases_are_fixed_wording_at_normal_speed_and_named_in_the_log():
-    browser = _browser([])
-    cid = browser.post("/api/voice/start").get_json()["conversation_id"]
-    made = []
-    web.config.get_speech_key = lambda: "a-key"
-    web.speech.audio_chunks = lambda text, speed=None: made.append((text, speed)) or iter([b"mp3"])
-    web._phrase_audio.clear()
-    first_lookup = len(HOLDING_PHRASES)
-    assert browser.get(f"/api/voice/phrase?n={first_lookup}").data == b"mp3"
-    assert made == [(LOOKUP_PHRASES[0], None)]  # a full sentence is not slowed down
-    assert browser.get(f"/api/voice/phrase?n={first_lookup + len(LOOKUP_PHRASES)}").status_code == 404
-    browser.post("/api/voice/event", json={"conversation_id": cid, "type": "holding_phrase", "phrase": first_lookup})
-    assert web.conversations[cid].events[-1].payload["phrase"] == LOOKUP_PHRASES[0]
-    web._phrase_audio.clear()
 
 
 def test_order_numbers_are_spelled_out_for_the_ear():

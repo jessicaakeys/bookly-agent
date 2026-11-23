@@ -13,10 +13,11 @@ VOICE_MODEL = MODEL  # the model for voice conversations; same as chat unless ch
 # The optional better voice (see bookly/speech.py). The voice is one of Deepgram's "Aura 2"
 # voices; change this one line to try another.
 SPEECH_VOICE = "aura-2-thalia-en"
-# The short general holding phrases are said slower than normal, so the words are drawn out
-# instead of clipped. 1 is normal speed. A phrase not listed here is said at normal speed.
+# Used only when recording the holding phrases (scripts/record_fillers.py). 1 is normal speed.
+# The short general ones are said slower, so the words are drawn out instead of clipped, and
+# one lookup phrase a little faster. A phrase not listed here is recorded at normal speed.
 # Chosen by ear on 2026-11-23.
-HOLDING_PHRASE_SPEEDS = {"Okay, so,": 0.85, "Alright, so,": 0.85}
+HOLDING_PHRASE_SPEEDS = {"Okay... so,": 0.9, "Alright... so,": 0.9, "Let me check that.": 1.1}
 SPEECH_TIMEOUT_SECONDS = 10  # give up and use the browser's voice (an untested assumption)
 MAX_TOKENS = 500  # cap on the length of one reply
 MAX_STEPS_PER_TURN = 5  # most model calls code allows in one turn (an untested assumption)

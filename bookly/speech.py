@@ -12,12 +12,30 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from bookly import config
 
 SPEAK_URL = "https://api.deepgram.com/v1/speak"
 MAX_CHARACTERS = 2000  # Deepgram's stated limit for one request
 PIECE_SIZE = 4096  # the most audio passed along at a time; less is sent if less has arrived
+
+# The holding phrases are not recorded afresh each time: Deepgram says the same short phrase
+# differently on every request (one take of "Alright... so," ran to seven seconds). So each
+# phrase was recorded several times with scripts/record_fillers.py, one take was chosen by
+# ear, and that take is kept here as a file.
+CLIPS_FOLDER = Path(__file__).parent / "voice_clips"
+
+
+def clip_name(phrase: str) -> str:
+    """'Okay... so,' -> 'okay_so.mp3': the file a phrase's saved recording is kept in."""
+    return "_".join(re.findall(r"[a-z]+", phrase.lower())) + ".mp3"
+
+
+def saved_clip(phrase: str):
+    """The saved recording of a holding phrase, or None if there is none."""
+    path = CLIPS_FOLDER / clip_name(phrase)
+    return path.read_bytes() if path.is_file() else None
 
 
 def enabled() -> bool:
@@ -37,8 +55,8 @@ def audio_chunks(text: str, speed: float = None):
     after the first piece arrives instead of after the whole recording is finished. None
     means no audio could be started (no key, or the call failed).
 
-    speed is how fast the voice talks (1 is normal). Replies leave it alone; the holding
-    phrases are said slower.
+    speed is how fast the voice talks (1 is normal). Replies leave it alone; it is used only
+    when recording the short holding phrases (scripts/record_fillers.py).
     """
     key = config.get_speech_key()
     text = for_speech(text).strip()[:MAX_CHARACTERS]
