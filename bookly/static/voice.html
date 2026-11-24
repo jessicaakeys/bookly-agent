@@ -67,6 +67,10 @@
     <h2>Bookly support</h2>
     <!-- The way out: always on screen, handled by code on the server, never by the model. -->
     <button id="person" type="button" disabled>Talk to a person</button>
+    <button id="new-chat" class="icon" type="button" aria-label="New chat" title="New chat" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+           aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
     <button id="settings-button" class="icon" type="button" aria-label="Settings" title="Settings"
             aria-expanded="false" aria-controls="settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -80,17 +84,29 @@
   <!-- The settings menu, opened by the button with the two sliders. -->
   <div id="settings" hidden>
     <label><span id="voice-label">Voice</span> <select id="voices"></select></label>
-    <a href="/voice">Start a new conversation</a>
     <a href="/">Use chat without voice</a>
   </div>
-  <div id="messages" aria-live="polite">
-    <div class="note">You'll be talking with Bookly's AI assistant. Press Start to begin.</div>
+  <!-- Shown over the chat when New chat is pressed, so one stray click cannot clear a
+       conversation. "Keep chatting" is the safe choice and gets the keyboard focus. -->
+  <div id="new-chat-ask" role="dialog" aria-modal="true" aria-labelledby="new-chat-title" hidden>
+    <div>
+      <h3 id="new-chat-title">Start a new chat?</h3>
+      <p>You won't be able to come back to this one.</p>
+      <button id="keep-chatting" type="button">Keep chatting</button>
+      <button id="start-new-chat" type="button">Start new chat</button>
+    </div>
   </div>
+  <div id="messages" aria-live="polite"></div>
   <div id="voice">
-    <button id="start" type="button">Start</button>
+    <!-- The words and the speaker picture say a voice is coming, so nobody is surprised. -->
+    <button id="start" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+           stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9a4 4 0 0 1 0 6"/></svg>
+      Start voice chat
+    </button>
     <!-- The words stay on this button: a microphone picture alone would say "tap me", and
          this button has to be held. -->
-    <button id="talk" type="button" hidden>
+    <button id="talk" type="button" title="Hold while you speak. The space bar works too." hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
            aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
       <span id="talk-label">Hold to talk</span>
@@ -138,6 +154,8 @@
   const talkLabel = document.getElementById("talk-label");  // the words on that button
   const voicePicker = document.getElementById("voices");
   const widget = document.getElementById("widget");      // the chat box
+  const newChatButton = document.getElementById("new-chat");
+  const newChatAsk = document.getElementById("new-chat-ask");  // the "Start a new chat?" card
   const launcher = document.getElementById("launcher");  // the chat button in the corner
 
   let conversationId = null;  // given by the server when Start is pressed
@@ -200,6 +218,8 @@
     sendButton.disabled = off;
     personButton.disabled = off;
     talkButton.disabled = off || !Recognition;
+    // New chat still works after a handoff: that is when it is most wanted.
+    newChatButton.disabled = waiting || conversationId === null;
     if (closed) {
       textBox.placeholder = "This conversation is with a person on our team.";
       talkLabel.textContent = "This conversation is with a person";
@@ -553,7 +573,7 @@
     releasedAt = 0;
     listening = true;
     talkButton.classList.add("listening");
-    talkLabel.textContent = "Listening… let go when you're done";
+    talkLabel.textContent = "Listening… release to send";
     hearingLine = addLine("customer hearing", "…");
     recognizer.start();
   }
@@ -588,8 +608,9 @@
   }
   document.addEventListener("keydown", (event) => {
     if (event.code !== "Space" || event.repeat || typing()) return;
-    // Before Start, or with the chat box closed, a space is just a space.
-    if (widget.hidden || conversationId === null) return;
+    // Before Start, with the chat box closed, or while the "Start a new chat?" card is up,
+    // a space is just a space.
+    if (widget.hidden || conversationId === null || !newChatAsk.hidden) return;
     event.preventDefault();
     press();
   });
@@ -603,7 +624,8 @@
   // Start asks the server to begin a voice conversation. The server replies with the fixed
   // opening line, worded by code, and the browser speaks it. (Browsers only allow a page to
   // speak after the visitor has pressed something, which is why there is a Start button.)
-  startButton.addEventListener("click", async () => {
+  // New chat uses the same steps to begin again.
+  async function startConversation() {
     startButton.disabled = true;
     try {
       const response = await fetch("/api/voice/start", { method: "POST" });
@@ -616,17 +638,17 @@
       loadPhrases(data.holding_phrases, data.lookup_phrases);
       addLine("agent", data.opening_line);
       speak(data.opening_line);
-      if (!Recognition) {
-        addLine("note", "This browser can't listen. Use desktop Chrome, or type below.");
-      } else {
-        addLine("note", "Hold the button (or the space bar) while you speak, then let go.");
-      }
+      if (!Recognition) addLine("note", "This browser can't listen. Use desktop Chrome, or type below.");
     } catch (error) {
+      // Back to the Start button, so the customer can try again.
       startButton.disabled = false;
+      startButton.hidden = false;
+      talkButton.hidden = true;
       addLine("note", "Something went wrong. Please try again.");
     }
     updateControls();
-  });
+  }
+  startButton.addEventListener("click", startConversation);
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -640,6 +662,41 @@
   personButton.addEventListener("click", () => {
     addLine("note", "You asked to talk to a person.");
     send("/api/person", {});
+  });
+
+  // ---- New chat: ask first, then begin again without reloading the page ----------------------
+
+  function askAboutNewChat() {
+    if (listening) return;  // not while the microphone is open
+    newChatAsk.hidden = false;
+    document.getElementById("keep-chatting").focus();  // Enter keeps the conversation
+  }
+  function keepChatting() { newChatAsk.hidden = true; }
+
+  // Put every part of the chat box back to how it was before the conversation, then start a
+  // new one. The old conversation is not deleted: the server keeps its record. This page
+  // simply lets go of it.
+  function startNewChat() {
+    newChatAsk.hidden = true;
+    stopSpeaking();
+    conversationId = null;
+    closed = false;
+    confirmButton = null;
+    turnNumber = 0;
+    messages.replaceChildren();  // the messages, and any Confirm button among them
+    drawPanel({ account: { found: false }, steps: [], handoff: null });  // an empty panel hides itself
+    textBox.value = "";
+    textBox.placeholder = "Or type your message";
+    talkLabel.textContent = TALK_LABEL;
+    updateControls();
+    startConversation();
+  }
+
+  newChatButton.addEventListener("click", askAboutNewChat);
+  document.getElementById("keep-chatting").addEventListener("click", keepChatting);
+  document.getElementById("start-new-chat").addEventListener("click", startNewChat);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !newChatAsk.hidden) keepChatting();
   });
 
   // ---- The chat button: show and hide the chat box ------------------------------------------

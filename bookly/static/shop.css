@@ -121,6 +121,18 @@ body { margin: 0; font-family: var(--text); background: var(--cream); color: var
 #settings select { width: 100%; margin-top: 4px; font-size: 14px; }
 #settings a { color: var(--ink); }
 
+/* The "Start a new chat?" card: a see-through white sheet over the chat with a small card
+   in the middle. "Keep chatting" is outlined; "Start new chat" is the coral one. */
+#new-chat-ask { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center;
+                justify-content: center; background: rgba(255, 255, 255, 0.82); }
+#new-chat-ask > div { width: min(300px, 80%); padding: 22px; border-radius: 20px; background: #fff;
+                      text-align: center; box-shadow: 0 10px 30px rgba(27, 27, 31, 0.25); }
+#new-chat-ask h3 { margin: 0 0 6px; font-family: var(--display); font-size: 20px; }
+#new-chat-ask p { margin: 0 0 18px; color: var(--grey); font-size: 14px; }
+#new-chat-ask button { padding: 10px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; }
+#widget #keep-chatting { background: #fff; color: var(--ink); border: 1.5px solid var(--ink); }
+#widget #start-new-chat { margin-left: 6px; background: var(--coral); color: #fff; }
+
 /* The messages. The assistant's are tinted orange on the left; the customer's are black on
    the right. One corner of each bubble is tighter, pointing at whoever said it. */
 #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column;
