@@ -133,13 +133,18 @@ def read_back(offer: dict, spoken: bool = False) -> str:
             "tell me what to change.")
 
 
+# How every receipt begins. A full sentence, because in a voice conversation it is read
+# aloud. The prompt and the scripted checks recognise the receipt by these words.
+RECEIPT_OPENING = "I've issued a refund of"
+
+
 def receipt(offer: dict) -> str:
     """What the customer sees once the refund has been issued. Fixed wording.
 
     This is the only place a customer is told a book need not be sent back, and only after
     the money has moved. "For this refund" is deliberate: it makes no promise about the next.
     """
-    return (f"Refund issued: {money(offer['amount_cents'])} to your {offer['destination']} for "
-            f"{_titles(offer['items'])} (order {offer['order']}). For this refund, you don't "
-            f"need to send the {_book_or_books(offer)} back. Is there anything else I can "
-            "help with?")
+    return (f"{RECEIPT_OPENING} {money(offer['amount_cents'])} to your {offer['destination']} "
+            f"for {_titles(offer['items'])}, from order {offer['order']}. For this refund, you "
+            f"don't need to send the {_book_or_books(offer)} back. Is there anything else I "
+            "can help with?")

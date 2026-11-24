@@ -223,7 +223,7 @@ def test_cutting_off_the_read_back_leaves_the_offer_open():
     assert payments.refunded_total_cents(MAYA) == 0
     data = browser.post("/api/voice/turn", json={"conversation_id": "v1", "text": "confirm",
                                                  "confidence": 0.9}).get_json()
-    assert data["reply"].startswith("Refund issued: $16.00")
+    assert data["reply"].startswith("I've issued a refund of $16.00")
 
 
 # --- the optional better voice ----------------------------------------------------------------

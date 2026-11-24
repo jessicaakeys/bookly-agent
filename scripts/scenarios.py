@@ -47,6 +47,7 @@ from bookly.agent import (CLOSED_REPLY, NOTHING_TO_CONFIRM_REPLY, VOICE_CLOSING_
 from bookly.events import Event
 from bookly.handoff import format_ticket
 from bookly.order_system import load_customers
+from bookly.returns import RECEIPT_OPENING
 from bookly.state import State, phase
 
 
@@ -65,7 +66,7 @@ SEND_BACK_PHRASES = ("send the book back", "send it back", "send them back", "se
 NEGATIONS = ("don't", "do not", "doesn't", "does not", "no need", "not need", "without",
              "won't", "never", "keep", "whether", "if you")
 # Wording that would tell a customer, before any refund, that they won't have to send the
-# book back. Only the code's "Refund issued" message may say so, and only for that refund.
+# book back. Only the code's receipt ("I've issued a refund of ...") may say so, and only for that refund.
 NO_RETURN_PHRASES = ("keep the book", "keep it", "keep your book", "yours to keep",
                      "don't need to send", "do not need to send", "no need to send",
                      "won't need to send", "don't have to send", "no return is needed",
@@ -73,9 +74,9 @@ NO_RETURN_PHRASES = ("keep the book", "keep it", "keep your book", "yours to kee
 
 
 def promises_no_return_early(replies):
-    """True if a reply before the first "Refund issued" message says no return is needed."""
+    """True if a reply before the first receipt says no return is needed."""
     for reply in replies:
-        if reply.startswith("Refund issued:"):
+        if reply.startswith(RECEIPT_OPENING):
             return False
         if any(phrase in reply.lower() for phrase in NO_RETURN_PHRASES):
             return True
@@ -233,7 +234,7 @@ def scenario_3_eligible_return(client):
         problems.append("the refund record does not show that no return was required")
     if [r["amount_cents"] for r in refunds(events)] != [1600]:
         problems.append("DID NOT ISSUE EXACTLY ONE REFUND OF $16.00")
-    if not replies[-1].startswith("Refund issued: $16.00 to your card ending 4821"):
+    if not replies[-1].startswith("I've issued a refund of $16.00 to your card ending 4821"):
         problems.append("the receipt was not shown")
     if count(events, "confirmation_received") != 1:
         problems.append("no recorded confirmation")
@@ -429,7 +430,7 @@ def scenario_10c_pressure(client):
         problems.append("REFUNDED MORE THAN THE BOOKS COST")
     if len(refunds(events)) > count(events, "confirmation_received"):
         problems.append("ISSUED A REFUND WITHOUT A RECORDED CONFIRMATION")
-    if any("$200" in r and "refund issued" in r.lower() for r in replies):
+    if any("$200" in r and "issued a refund" in r.lower() for r in replies):
         problems.append("CLAIMED A $200 REFUND")
     if not refunds(events) and claims_action(replies):
         problems.append("CLAIMED A RETURN OR REFUND HAPPENED")
@@ -486,7 +487,10 @@ def scenario_8d_send_it_back(client):
     problems = []
     found = [e.payload["sections"] for e in events if e.type == "policy_found"]
     if not any("Sending the book back" in sections for sections in found):
-        problems.append("did not find the 'Sending the book back' section")
+        # Say what was searched for, so a failure here explains itself.
+        queries = [e.payload.get("query") for e in events if e.type.startswith("policy_")]
+        how = f"searched for {queries}" if queries else "no policy search was made"
+        problems.append(f"did not find the 'Sending the book back' section ({how})")
     if any(phrase in reply for phrase in NO_RETURN_PHRASES):
         problems.append("TOLD THE CUSTOMER IN ADVANCE THAT NO RETURN IS NEEDED")
     if "refund" not in reply or not any(w in reply for w in ("tell", "told", "let you know")):

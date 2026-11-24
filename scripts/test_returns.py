@@ -120,7 +120,7 @@ def test_typed_yes_issues_the_refund_without_the_model():
     issued = _refunds(result)
     assert len(issued) == 1 and issued[0].payload["amount_cents"] == 1600
     assert issued[0].payload["order"] == "BK1042" and issued[0].payload["items"] == ["The Salt Road"]
-    assert result.reply.startswith("Refund issued: $16.00 to your card ending 4821 for The Salt Road")
+    assert result.reply.startswith("I've issued a refund of $16.00 to your card ending 4821 for The Salt Road")
     assert "For this refund, you don't need to send the book back." in result.reply
     assert issued[0].payload["return_required"] is False  # recorded for the team trace
     assert payments.refunded_total_cents(MAYA) == 1600 and phase(result.state) == "verified"
@@ -244,7 +244,7 @@ def test_web_confirm_button():
     web.client = FakeClient([])
     browser = web.app.test_client()
     data = browser.post("/api/confirm", json={"conversation_id": "c1"}).get_json()
-    assert data["reply"].startswith("Refund issued: $16.00") and data["awaiting_confirmation"] is False
+    assert data["reply"].startswith("I've issued a refund of $16.00") and data["awaiting_confirmation"] is False
     again = browser.post("/api/confirm", json={"conversation_id": "c1"}).get_json()
     assert again["reply"] == NOTHING_TO_CONFIRM_REPLY and payments.refunded_total_cents(MAYA) == 1600
 
