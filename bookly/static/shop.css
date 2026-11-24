@@ -5,6 +5,13 @@
    The shop is a backdrop. Nothing in it is a link or a button, so the only thing a visitor
    can press on the shop is the chat button in the corner. */
 
+/* The headline font, Young Serif, kept as a file in the project so it works on any
+   computer with no internet (its licence is beside it, in fonts/YoungSerif-OFL.txt). The
+   font has one weight. Saying it covers 400 to 700 stops the browser from thickening it
+   artificially where a headline asks for bold. */
+@font-face { font-family: "Young Serif"; src: url("/static/fonts/YoungSerif-Regular.ttf");
+             font-weight: 400 700; font-display: swap; }
+
 /* The colours, named once and used everywhere. The orange is the exact background colour
    of the illustration (reader.jpg), so the picture blends into the top section with no
    visible edge. */
@@ -15,7 +22,7 @@
   --ink: #1b1b1f;     /* text and small details */
   --grey: #5f5b57;    /* quieter text */
   --cream: #fff9f1;   /* the page background */
-  --display: Georgia, "Times New Roman", serif;             /* headlines */
+  --display: "Young Serif", Georgia, serif;                 /* headlines; Georgia if the file is missing */
   --text: -apple-system, "Segoe UI", Helvetica, sans-serif; /* everything else */
 }
 
@@ -34,7 +41,8 @@ body { margin: 0; font-family: var(--text); background: var(--cream); color: var
 .hero { display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: 16px;
         max-width: 1056px; margin: 0 auto; padding: 0 32px; }
 .hero h1 { margin: 0 0 16px; font-family: var(--display); font-weight: 700;
-           font-size: clamp(38px, 4.6vw, 60px); line-height: 1.05; }
+           font-size: clamp(38px, 4.6vw, 60px); line-height: 1.05;
+           text-wrap: balance; }  /* even line lengths, so no word is left alone on the last line */
 .hero p { margin: 0 0 28px; max-width: 30em; font-size: 18px; line-height: 1.5; }
 .hero img { display: block; width: 100%; max-width: 560px; height: auto; justify-self: end;
             margin: -28px 0 -12px; }  /* the picture has its own empty border; tuck it in */
