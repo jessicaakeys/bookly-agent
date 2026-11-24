@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 Claude outputs/
 logs/
+CLAUDE.md
+docs/framing.md

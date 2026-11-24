@@ -8,7 +8,8 @@ Event types so far:
   person_button_pressed                  the customer pressed "Talk to a person" (takes the
                                          place of customer_message for that turn)
   tool_call                              the model proposed a tool call
-  tool_refused                           code refused it (not on the current menu)
+  tool_refused                           code refused it (not on the current menu, or a lookup
+                                         after verification was locked)
   verification_succeeded / _failed       recorded by code; "verified" is derived from these
   policy_found / policy_no_match         recorded by code when search_policy runs
   return_eligibility_checked             code ran the return rules (eligible or not, and why)

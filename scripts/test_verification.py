@@ -112,6 +112,24 @@ def test_locked_state_refuses_even_correct_details():
     assert "tools" not in client.requests[0]
 
 
+def test_several_lookups_in_one_step_cannot_get_past_the_lock():
+    # The model asks for five lookups at once: four wrong ZIP codes, then the right one.
+    details = ["11111", "22222", "33333", "44444", "94110"]
+    blocks = [SimpleNamespace(type="tool_use", id=f"t{i}", name="lookup_order",
+                              input={"order": "BK1042", "detail": detail})
+              for i, detail in enumerate(details)]
+    client = FakeClient([SimpleNamespace(content=blocks), _text("Passed to a person.")])
+    result = handle_turn(State(), "it's one of these zips", client=client)
+    assert kinds(result).count("verification_failed") == config.VERIFICATION_FAILURE_LIMIT
+    assert kinds(result).count("tool_refused") == len(details) - config.VERIFICATION_FAILURE_LIMIT
+    assert "verification_succeeded" not in kinds(result)  # the right ZIP was never checked
+    shown = result.state.messages[-2]["content"]  # what the model was shown for each lookup
+    assert all("orders" not in block["content"] for block in shown)  # no account summary
+    ticket = [e for e in result.events if e.type == "handoff_created"][0].payload["ticket"]
+    assert ticket["verified"] is False and ticket["customer"] == "Not verified"
+    assert phase(result.state) == "closed"
+
+
 def test_lookup_result_does_not_give_the_model_the_name():
     client = FakeClient([_tool_use("BK1042", "94110"), _text("Your order is delivered.")])
     result = handle_turn(State(), "my order is BK1042, zip 94110", client=client)

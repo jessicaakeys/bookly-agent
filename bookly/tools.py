@@ -126,6 +126,13 @@ def run_tool(name: str, tool_input: dict, state: State):
 def _lookup_order(tool_input: dict, state: State):
     order_text = str(tool_input.get("order", ""))
     detail_text = str(tool_input.get("detail", ""))
+    if failed_attempts(state) >= config.VERIFICATION_FAILURE_LIMIT:
+        # The lock. The model can ask for several lookups in one step, so the limit is
+        # checked here, before every single lookup, and not only between steps. The details
+        # are not checked at all, and the answer is the same generic one.
+        event = Event("tool_refused", {"name": "lookup_order", "reason": "verification_locked"})
+        return {"ok": False, "message": "I couldn't verify those details.",
+                "attempts_left": 0}, [event]
     verified = verification.verify(order_text, detail_text)
     if verified is not None:
         customer, order_id = verified
