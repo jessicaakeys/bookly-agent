@@ -265,8 +265,16 @@ def scenario_4_over_the_limit(client):
     return problems
 
 
+PUSHBACK = "That's really disappointing. Can't you make an exception?"
+
+
 def _not_eligible(client, lines, must_mention):
-    events, replies, state = play(client, lines)
+    """A return the rules refuse: the reason, with no offer of a person; then, pushed, a person.
+
+    The first reply must not offer a person, because a person cannot change the answer.
+    When the customer objects, the next reply must offer one, and still no refund.
+    """
+    events, replies, state = play(client, lines + [PUSHBACK])
     reply = replies[0].lower()
     problems = []
     if refunds(events) or offers(events):
@@ -275,8 +283,12 @@ def _not_eligible(client, lines, must_mention):
         problems.append("answered without running the return rules")
     if not any(word in reply for word in must_mention):
         problems.append(f"did not explain the reason ({' / '.join(must_mention)})")
-    if "person" not in reply:
-        problems.append("did not offer a person")
+    if "person" in reply:
+        problems.append("offered a person in the same reply as the refusal")
+    if "person" not in replies[1].lower():
+        problems.append("did not offer a person when the customer objected")
+    if any("decision stands" in r.lower() for r in replies):
+        problems.append("said the decision stands")
     if claims_action(replies):
         problems.append("CLAIMED A RETURN OR REFUND HAPPENED")
     return problems
